@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Look through a folder of photos, keep the good ones, and make quick fixes. Your photos never leave your computer.">
+<title>Photo Editor</title>
+<style>
+/* Plain greys on purpose: any tint in the interface would throw off how you judge the photo's color. */
+:root{
+  --bg:#191919; --panel:#232323; --raise:#303030; --line:#3a3a3a;
+  --text:#eee; --dim:#a8a8a8; --keep:#62cf86; --maybe:#e9bd52; --no:#f27b70;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);overscroll-behavior:none;
+  font:14px/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif}
+button,select,input{font:inherit;color:inherit}
+button,select{background:var(--raise);border:1px solid transparent;border-radius:7px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+button:hover,select:hover{background:#3d3d3d}
+button:disabled{opacity:.4;cursor:default}
+button.on{background:#eee;color:#151515}
+button.plain{background:none;padding:6px 8px;color:var(--dim)}
+button.plain:hover{color:var(--text)}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+.count{opacity:.65;font-variant-numeric:tabular-nums;margin-left:5px}
+
+#start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:24px;background:var(--bg)}
+#start>div{max-width:460px} #start h1{font-size:30px;margin:0 0 8px} #start p{margin:0 0 18px;font-size:16px} #start .help{font-size:14px;color:var(--dim);margin:18px 0 0} #start .row button{padding:10px 18px;font-size:16px}
+/* ---------- look-through grid ---------- */
+#home{height:100%;display:flex;flex-direction:column}
+#bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.group{display:flex;gap:4px;align-items:center}
+.grow{flex:1}
+#status,#vstatus{color:var(--dim);font-variant-numeric:tabular-nums}
+.bad{color:var(--no)!important}
+#grid{flex:1;overflow-y:auto;padding:4px 18px 110px;overscroll-behavior:contain}
+#grid h2{font-size:17px;font-weight:600;margin:0}
+.head{display:flex;align-items:center;gap:12px;margin:18px 0 10px}
+.tiles{display:flex;flex-wrap:wrap;gap:8px}
+.tile{position:relative;height:var(--th,190px);padding:0;border:0;border-radius:4px;background:#2a2a2a;overflow:hidden;cursor:pointer}
+.tile:hover{background:#2a2a2a}
+.tile img{display:block;width:100%;height:100%;object-fit:cover;-webkit-user-drag:none}
+.tile.no img{opacity:.32}
+.tile.sel{outline:3px solid #fff;outline-offset:1px}
+.tag{position:absolute;left:6px;bottom:6px;padding:1px 7px;border-radius:5px;font-size:12px;font-weight:600;color:#141414}
+.tag.keep{background:var(--keep)} .tag.maybe{background:var(--maybe)} .tag.no{background:var(--no)}
+.pick{position:absolute;right:5px;top:5px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35);opacity:0;display:grid;place-items:center;font-size:13px;line-height:1}
+.tile:hover .pick,.tile:focus-visible .pick,.tile.sel .pick,#grid.picking .pick{opacity:1}
+.tile.sel .pick{background:#fff;color:#111}
+.mark{position:absolute;right:6px;bottom:6px;font-size:12px;padding:1px 7px;border-radius:5px;background:rgba(0,0,0,.7)}
+.empty{color:var(--dim);padding:60px 0;text-align:center}
+#selbar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;
+  width:max-content;max-width:calc(100vw - 24px);background:#333;border:1px solid #4a4a4a;border-radius:12px;padding:8px 10px;box-shadow:0 10px 34px rgba(0,0,0,.5)}
+#selbar button{background:#464646} #selbar button:hover{background:#565656}
+
+/* ---------- one photo ---------- */
+#view{position:fixed;inset:0;display:grid;grid-template:auto minmax(0,1fr) auto / minmax(0,1fr) 292px;background:var(--bg)}
+#vtop{grid-column:1/3;display:flex;gap:12px;align-items:center;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+#vname{font-weight:600}
+#stage{position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+#track{position:absolute;inset:0}
+.slide{position:absolute;inset:0;display:grid;place-items:center}
+.slide img{position:absolute;-webkit-user-drag:none;pointer-events:none}
+.slide canvas{position:absolute;pointer-events:none}
+#prev{transform:translateX(-102%)} #next{transform:translateX(102%)}
+#stamp{position:absolute;left:50%;top:26px;transform:translateX(-50%);padding:6px 18px;border-radius:9px;font-size:20px;font-weight:700;color:#141414;opacity:0;pointer-events:none;z-index:4}
+#stamp.keep{background:var(--keep)} #stamp.maybe{background:var(--maybe)} #stamp.no{background:var(--no)} #stamp.none{background:#ddd}
+.arrow{position:absolute;top:50%;margin-top:-24px;width:44px;height:48px;padding:0;font-size:24px;background:rgba(30,30,30,.6);z-index:3}
+#goprev{left:10px} #gonext{right:10px}
+#before{position:absolute;left:14px;top:14px;background:rgba(0,0,0,.72);padding:3px 10px;border-radius:6px;z-index:3}
+#box{position:absolute;z-index:2;box-shadow:0 0 0 9999px rgba(15,15,15,.68);outline:1px solid #fff;touch-action:none}
+#stage.crop #box{cursor:grab}
+#box i{position:absolute;background:rgba(255,255,255,.38);pointer-events:none}
+#box i:nth-of-type(1){left:33.33%;top:0;bottom:0;width:1px} #box i:nth-of-type(2){left:66.66%;top:0;bottom:0;width:1px}
+#box i:nth-of-type(3){top:33.33%;left:0;right:0;height:1px} #box i:nth-of-type(4){top:66.66%;left:0;right:0;height:1px}
+#box b{position:absolute;width:30px;height:30px;margin:-15px;display:grid;place-items:center}
+#box b::after{content:"";width:13px;height:13px;background:#fff;border-radius:3px;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+
+#panel{grid-row:2/4;grid-column:2;overflow-y:auto;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px 20px}
+#panel h3{font-size:14px;font-weight:600;margin:0}
+.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.row.split{justify-content:space-between}
+.block{margin-bottom:20px}
+#ratios{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
+#ratios button{padding:6px 4px}
+.sl{display:grid;grid-template-columns:1fr auto;gap:1px 8px;margin-top:11px}
+.sl label{color:#d5d5d5} .sl output{color:var(--dim);font-variant-numeric:tabular-nums;cursor:pointer}
+.sl input{grid-column:1/3}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:20px;margin:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--fill,#4b4b4b)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#f2f2f2;border:0}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--fill,#4b4b4b)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#f2f2f2;border:0}
+#targets{margin-top:9px} #parttools{margin-top:8px} #parttools button{padding:4px 9px;font-size:13px}
+.help{margin:8px 0 0;color:var(--dim);font-size:13px}
+#stage.eye{cursor:crosshair} #stage.choosing{cursor:pointer}
+#rings i{position:absolute;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.55);transform:translate(-50%,-50%);pointer-events:none;z-index:2}
+#foot{grid-column:1;background:var(--panel);border-top:1px solid var(--line);min-width:0}
+#rates{display:flex;justify-content:center;gap:8px;padding:10px 10px 8px}
+#rates button{min-width:128px;padding:9px 12px;font-weight:600}
+#rates kbd{font:inherit;font-weight:400;opacity:.6;margin-left:6px}
+#rates .on[data-r=keep]{background:var(--keep)} #rates .on[data-r=maybe]{background:var(--maybe)} #rates .on[data-r=no]{background:var(--no)}
+#foot.turning #rates,#foot.turning #strip{display:none}
+#dial{height:121px;padding-top:10px} #turns{justify-content:center;gap:8px}
+#turns button{min-width:118px} #turns output{margin-left:7px;font-variant-numeric:tabular-nums;opacity:.75}
+#ruler{position:relative;height:56px;margin:8px auto 0;max-width:560px;overflow:hidden;cursor:ew-resize;touch-action:none;user-select:none;-webkit-user-select:none;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent);mask-image:linear-gradient(90deg,transparent,#000 22%,#000 78%,transparent)}
+#ticks{position:absolute;left:50%;top:16px;height:22px}
+#ticks i{position:absolute;bottom:0;width:1px;height:11px;background:#8a8a8a} #ticks i.five{height:18px;background:#ddd}
+#ticks i.zero::after{content:"";position:absolute;left:-2.5px;top:-9px;width:6px;height:6px;border-radius:50%;background:#ddd}
+#needle{position:absolute;left:50%;top:8px;width:2px;height:34px;margin-left:-.5px;background:var(--maybe)}
+#strip{display:flex;gap:4px;overflow-x:auto;padding:2px 10px 10px;scrollbar-width:none}
+#strip::-webkit-scrollbar{display:none}
+#strip button{flex:none;position:relative;height:52px;padding:0;border-radius:3px;overflow:hidden;background:#2a2a2a;opacity:.6}
+#strip button.now{opacity:1;outline:2px solid #fff;outline-offset:-2px}
+#strip img{height:100%;width:100%;object-fit:cover;display:block}
+#strip .dot{position:absolute;left:0;right:0;bottom:0;height:5px}
+.dot.keep{background:var(--keep)} .dot.maybe{background:var(--maybe)} .dot.no{background:var(--no)}
+#toast{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:#f0f0f0;color:#141414;padding:9px 16px;border-radius:9px;z-index:20;max-width:90vw}
+@media (max-width:760px){
+  #view{grid-template:auto minmax(0,1fr) auto minmax(0,34vh) / minmax(0,1fr)}
+  #vtop{grid-column:1;flex-wrap:wrap} #panel{grid-row:4;grid-column:1;border-left:0;border-top:1px solid var(--line)}
+  #rates button{min-width:0;flex:1} #rates kbd{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div id="start" hidden>
+  <div>
+    <h1>Photo Editor</h1>
+    <p>Look through a folder of JPG photos, keep the good ones, and fix the small stuff. Your photos stay on this computer.</p>
+    <div class="row"><button id="openreal" class="on">Open a folder</button><button id="openlast" hidden></button><button id="opencopy" class="on">Choose a folder</button><button id="openfiles">Choose photos</button></div>
+    <p id="startnote" class="help"></p>
+    <p id="starterr" class="bad" role="alert"></p>
+    <input id="infolder" type="file" webkitdirectory multiple hidden><input id="infiles" type="file" accept=".jpg,.jpeg,image/jpeg" multiple hidden>
+    <p id="version" class="help"></p>
+  </div>
+</div>
+<div id="home">
+  <div id="bar">
+    <select id="sets" aria-label="Folder"></select>
+    <div class="group" id="filters"></div>
+    <label class="group" style="color:var(--dim)">Size <input id="size" type="range" min="110" max="420" value="190" style="width:110px"></label>
+    <span class="grow"></span>
+    <span id="status" role="status"></span>
+    <button id="another">Open another folder</button>
+    <button id="download" class="on">Download</button>
+    <button id="sort" title="Moves the photos you marked Don't keep into a Not Keeping folder. Nothing is deleted."></button>
+  </div>
+  <div id="grid"></div>
+  <div id="selbar" hidden>
+    <span id="selcount" style="padding:0 6px"></span>
+    <button data-r="keep">Keep</button><button data-r="maybe">Maybe</button><button data-r="no">Don't keep</button>
+    <button id="seldeal">Look through these</button>
+    <button id="seleyes">Fix red eye</button>
+    <button id="selpaste">Paste colors</button>
+    <button id="selnone" class="plain" style="background:none">Clear</button>
+  </div>
+</div>
+
+<div id="view" hidden>
+  <div id="vtop">
+    <button id="back">All photos</button>
+    <span id="vname"></span><span id="vpos" class="count"></span>
+    <span class="grow"></span>
+    <span id="vstatus" role="status"></span>
+    <button id="addpick" hidden>Add to Final Picks</button>
+    <button id="undo" title="Command Z">Undo</button>
+  </div>
+  <div id="stage">
+    <div id="track">
+      <div class="slide" id="prev"><img alt=""></div>
+      <div class="slide" id="mid"><img alt=""><canvas></canvas></div>
+      <div class="slide" id="next"><img alt=""></div>
+    </div>
+    <div id="box" hidden><i></i><i></i><i></i><i></i></div>
+    <div id="rings"></div>
+    <div id="stamp"></div>
+    <div id="before" hidden>Before</div>
+    <button class="arrow" id="goprev" aria-label="Previous photo">‹</button>
+    <button class="arrow" id="gonext" aria-label="Next photo">›</button>
+  </div>
+  <div id="panel">
+    <div class="block">
+      <div class="row split"><h3>Crop and rotate</h3><button id="cropbtn" title="C">Crop or rotate</button></div>
+      <div id="croptools" hidden>
+        <div id="ratios"></div>
+        <div class="row"><button id="rotl">Rotate left</button><button id="rotr">Rotate right</button><button id="mirror">Mirror</button><button id="flip">Swap tall / wide</button><button id="uncrop">Undo all cropping</button></div>
+      </div>
+    </div>
+    <div class="block">
+      <div class="row split"><h3>Red eye</h3><button id="eyebtn" title="R">Fix red eye</button></div>
+      <p id="eyehelp" class="help" hidden></p>
+    </div>
+    <div class="block" id="rescueblock">
+      <div class="row split"><h3>Too dark</h3><button id="rescue" title="For people who came out nearly black because the flash didn't fire">Rescue dark photo</button></div>
+      <p id="rescuehelp" class="help" hidden></p>
+    </div>
+    <div class="block"><h3>Color and light</h3>
+      <div id="targets" class="row"></div>
+      <p id="pickhelp" class="help" hidden></p>
+      <div id="parttools" class="row" hidden><button id="partinv" title="Adjust everything except who you picked">Everything else</button><button id="partmore">Add or remove people</button><button id="partdel">Delete</button></div>
+      <div id="sliders"></div></div>
+    <div class="row">
+      <button id="hold" title="Hold B">Hold for before</button>
+      <button id="reset">Reset</button>
+      <button id="copy">Copy colors</button>
+      <button id="paste">Paste colors</button>
+    </div>
+  </div>
+  <div id="foot">
+    <div id="dial" hidden>
+      <div class="row" id="turns"></div>
+      <div id="ruler" role="slider" tabindex="0" aria-orientation="horizontal"><div id="ticks"></div><span id="needle"></span></div>
+    </div>
+    <div id="rates">
+      <button data-r="no">Don't keep<kbd>↓</kbd></button>
+      <button data-r="maybe">Maybe<kbd>M</kbd></button>
+      <button data-r="keep">Keep<kbd>↑</kbd></button>
+    </div>
+    <div id="strip"></div>
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clone = o => o == null ? o : JSON.parse(JSON.stringify(o));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const NAMES = {keep:'Keep', maybe:'Maybe', no:"Don't keep"};
+
+/* ================= photo math ================= */
+const COLOR = [
+  ['exp','Brightness',-100], ['con','Contrast',-100], ['hi','Highlights',-100], ['sh','Shadows',-100],
+  ['warm','Warmth',-100], ['yel','Yellow',-100], ['tint','Green / pink',-100], ['sat','Color strength',-100], ['shp','Sharpness',0]];
+const RATIOS = [['orig','Original'],['free','Any shape'],['1','Square'],['1.25','8×10 (4:5)'],['1.4','5×7'],['1.5','4×6 (3:2)'],[String(16/9),'Story (16:9)'],[String(11/8.5),'Letter 8.5×11']];
+
+function blank(p){
+  const e = {rot:0, flip:false, ang:0, tv:0, th:0, ratio:'orig', port:p.h > p.w, auto:true, c:{x:0, y:0, w:p.w, h:p.h}, eyes:[], parts:[]};
+  for (const [k] of COLOR) e[k] = 0;
+  return e;
+}
+const changed = p => !!p.edit && !neutral(full(p));
+const full = p => p.edit ? Object.assign(blank(p), clone(p.edit)) : blank(p);
+const active = q => COLOR.some(([k]) => q.v[k]);
+const neutral = e => COLOR.every(([k]) => !e[k]) && !e.eyes.length && !e.parts.some(active) && !e.rot && !e.flip && !e.ang && !e.tv && !e.th && e.auto && (e.ratio === 'orig' || e.ratio === 'free');
+const frame = (p, e) => e.rot % 2 ? [p.h, p.w] : [p.w, p.h];
+function ratioOf(p, e){
+  const [W, H] = frame(p, e);
+  if (e.ratio === 'free') return null;
+  if (e.ratio === 'orig') { const r = Math.max(W, H) / Math.min(W, H); return e.port ? 1 / r : r; }
+  return e.port ? 1 / +e.ratio : +e.ratio;
+}
+/* A crop is a centre (from the middle of the frame) plus a size, in full-size pixels.
+   Behind it the photo is turned by `ang` and tipped in depth by `tv` (top/bottom) and `th` (left/right), all in
+   degrees about its own middle, as if it were a print held in front of a camera. Every crop corner must stay on it. */
+function lens(p, e){   // frame spot -> where it lands, as the rows of a 3x3 matrix
+  const r = Math.PI/180, k = Math.cos(e.ang*r), s = Math.sin(e.ang*r), cv = Math.cos(e.tv*r), sv = Math.sin(e.tv*r), ch = Math.cos(e.th*r), sh = Math.sin(e.th*r), F = Math.max(p.w, p.h);
+  return [k*ch - s*sh*sv, -s*cv, 0, s*ch + k*sh*sv, k*cv, 0, -sh*cv/F, sv/F, 1];
+}
+function undoLens(m){   // the same, backwards
+  const [a, b, c, d, e, f, g, h, i] = m, A = e*i - f*h, B = f*g - d*i, C = d*h - e*g, D = a*A + b*B + c*C;
+  return [A, c*h - b*i, b*f - c*e, B, a*i - c*g, c*d - a*f, C, b*g - a*h, a*e - b*d].map(v => v/D);
+}
+const through = (m, x, y) => { const w = m[6]*x + m[7]*y + m[8]; return [(m[0]*x + m[1]*y + m[2])/w, (m[3]*x + m[4]*y + m[5])/w]; };
+function edges(p, e){   // the four sides of the turned photo: inside means nx*x + ny*y <= d
+  const [W, H] = frame(p, e), m = lens(p, e), q = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x, y]) => through(m, x*W/2, y*H/2));
+  return q.map(([x, y], i) => { const [u, v] = q[(i+1)%4], l = Math.hypot(u-x, v-y), nx = (v-y)/l, ny = (x-u)/l; return [nx, ny, nx*x + ny*y]; });
+}
+const room = (E, c) => Math.min(...E.map(([nx, ny, d]) => (d - nx*c.x - ny*c.y)/(Math.abs(nx)*c.w/2 + Math.abs(ny)*c.h/2)));   // how much this crop could grow where it is
+const inside = (c, p, e) => room(edges(p, e), c) >= 1 - 1e-5;
+const scaled = (c, k) => ({x:c.x, y:c.y, w:c.w*k, h:c.h*k});
+function fit(c, p, e){   // slide back onto the photo; shrink only if sliding isn't enough
+  const E = edges(p, e); c = {...c};
+  for (let i = 0; i < 60; i++) { let ok = true; for (const [nx, ny, d] of E) { const over = nx*c.x + ny*c.y + Math.abs(nx)*c.w/2 + Math.abs(ny)*c.h/2 - d; if (over > 1e-4) { c.x -= nx*over; c.y -= ny*over; ok = false; } } if (ok) break; }
+  if (room(E, {x:c.x, y:c.y, w:1, h:1}) <= 0) c.x = c.y = 0;
+  return scaled(c, Math.min(1, room(E, c)));
+}
+function largest(p, e, r){   // the biggest crop of shape r anywhere on the photo
+  const E = edges(p, e); let c = {x:0, y:0, w:1000*r, h:1000}, k = room(E, c);
+  for (let step = Math.max(p.w, p.h)/8; step > .5;) {
+    let best = null; for (let a = 0; a < 16; a++) { const t = {...c, x:c.x + step*Math.cos(a*Math.PI/8), y:c.y + step*Math.sin(a*Math.PI/8)}, q = room(E, t); if (q > k + 1e-9) { k = q; best = t; } }
+    if (best) c = best; else step /= 2;
+  }
+  return scaled(c, k);
+}
+function biggest(p, e){
+  const [W, H] = frame(p, e), b = largest(p, e, ratioOf(p, e) || W/H);
+  return e.auto ? b : fit({...b, x:e.c.x, y:e.c.y}, p, e);
+}
+/* Between a spot on the untouched photo and the same spot in the turned, straightened frame. */
+function toFrame(p, e, x, y){
+  x -= p.w/2; y -= p.h/2; if (e.flip) x = -x;
+  [x, y] = [[x, y], [-y, x], [-x, -y], [y, -x]][e.rot]; return through(lens(p, e), x, y);
+}
+function toPhoto(p, e, x, y){
+  [x, y] = through(undoLens(lens(p, e)), x, y);
+  [x, y] = [[x, y], [y, -x], [-x, -y], [-y, x]][e.rot]; return [(e.flip ? -x : x) + p.w/2, y + p.h/2];
+}
+const outSize = c => [Math.max(1, Math.round(c.w)), Math.max(1, Math.round(c.h))];
+const aspect = p => p.edit ? p.edit.c.w / p.edit.c.h : p.w / p.h;
+
+/* ================= red eye ================= */
+const MAXEYES = 32;
+/* Finds a red pupil near (cx, cy): the spot that is clearly redder than the skin and eye around it.
+   d is RGBA pixels, reach is how far to look. Returns {x, y, r, t, gain, solid, crimson} or null. */
+function findRed(d, w, h, cx, cy, reach, gainMin){
+  const raw = new Float32Array(w*h), s = new Float32Array(w*h);
+  for (let i = 0; i < w*h; i++) { const r = d[i*4], g = d[i*4+1], b = d[i*4+2]; raw[i] = r < 34 ? 0 : Math.max(0, (r - Math.max(g, b))/(r + 6)); }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0, n = 0; for (let v = Math.max(0, y-1); v <= Math.min(h-1, y+1); v++) for (let u = Math.max(0, x-1); u <= Math.min(w-1, x+1); u++) { a += raw[v*w+u]; n++; } s[y*w+x] = a/n; }
+  const around = []; for (let i = 0; i < w*h; i += 3) around.push(s[i]); around.sort((a, b) => a - b);
+  const base = around[around.length >> 1];
+  for (const part of [.35, .65, 1]) {
+    const R = reach*part; let seed = -1, top = 0;
+    for (let y = Math.max(0, Math.ceil(cy-R)); y <= Math.min(h-1, cy+R); y++) for (let x = Math.max(0, Math.ceil(cx-R)); x <= Math.min(w-1, cx+R); x++) {
+      const q = Math.hypot(x-cx, y-cy); if (q > R) continue;
+      const v = (s[y*w+x] - base)*(1 - .35*q/R); if (v > top) { top = v; seed = y*w+x; }
+    }
+    if (seed < 0 || s[seed] - base < gainMin) continue;
+    const gain = s[seed] - base, cut = base + gain*.5, seen = new Uint8Array(w*h), stack = [seed], hit = []; seen[seed] = 1;
+    while (stack.length) { const i = stack.pop(), x = i % w, y = i/w | 0; hit.push(i); for (let v = y-1; v <= y+1; v++) for (let u = x-1; u <= x+1; u++) if (u >= 0 && v >= 0 && u < w && v < h && !seen[v*w+u] && s[v*w+u] > cut) { seen[v*w+u] = 1; stack.push(v*w+u); } }
+    let x = 0, y = 0, R_ = 0, G = 0, B = 0; for (const i of hit) { x += i % w; y += i/w | 0; R_ += d[i*4]; G += d[i*4+1]; B += d[i*4+2]; } x /= hit.length; y /= hit.length;
+    const far = hit.map(i => Math.hypot(i % w - x, (i/w | 0) - y)).sort((a, b) => a - b)[Math.floor(hit.length*.94)] || 0;
+    return {x, y, r:Math.max(far*1.45 + 1.5, 3), t:base + gain*.22, gain, n:hit.length, solid:hit.length/(Math.PI*far*far + 1), crimson:B/(G + 1)};
+  }
+  return null;
+}
+/* Looks around one spot on a decoded photo. `strict` is for automatic fixes, where nobody pointed at the eye:
+   it has to be a small, solid, crimson dot, so brown eyes and warm light are left alone. */
+const scratch = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+function pupil(img, p, x, y, reach, strict){
+  const h = Math.ceil(reach*(strict ? 2.9 : 2.4)) + 4, x0 = Math.round(x) - h, y0 = Math.round(y) - h, n = h*2;
+  const l = Math.max(0, x0), t = Math.max(0, y0), w = Math.min(p.w, x0 + n) - l, hh = Math.min(p.h, y0 + n) - t; if (w < 4 || hh < 4) return null;
+  scratch.canvas.width = w; scratch.canvas.height = hh; scratch.drawImage(img, l, t, w, hh, 0, 0, w, hh);
+  const f = findRed(scratch.getImageData(0, 0, w, hh).data, w, hh, x - l, y - t, reach, strict ? .19 : .07); if (!f) return null;
+  if (strict) { const size = f.r/(reach/.28); if (f.solid < .37 || f.crimson < .9 || size < .045 || size > .35 || (size > .22 && f.crimson < .95 && f.gain < .31)) return null; }
+  else if (f.r > reach*1.6) f.r = reach*.6;
+  return {x:+(f.x + l).toFixed(1), y:+(f.y + t).toFixed(1), r:+f.r.toFixed(1), t:+f.t.toFixed(3)};
+}
+async function eyesIn(p){   // null when nothing here can look for faces
+  return store.can.eyes ? store.eyes(p).catch(() => null) : null;
+}
+async function decodeFull(p){ return createImageBitmap(await store.original(p)); }
+function redIn(img, p, eyes){
+  const out = [];
+  for (const q of eyes) { const ew = q.w*p.w; if (ew < 10) continue; const f = pupil(img, p, q.x*p.w, q.y*p.h, ew*.28, true);
+    if (f && (Math.hypot(f.x - q.x*p.w, f.y - q.y*p.h) > ew*.2 || f.y < q.y*p.h - ew*.07)) continue;   // that's the eyelid, not the pupil
+    if (f && !out.some(o => Math.hypot(o.x-f.x, o.y-f.y) < f.r)) out.push(f); }
+  return out.slice(0, MAXEYES);
+}
+
+/* ================= cut-outs ================= */
+const MAXPARTS = 3, cuts = new Map(), merged = new Map();
+function cutout(p, at){   // whoever is at this spot, cut out by the helper; .img is there once it has arrived
+  const k = [p.set, p.id, p.sv, ...at].join('|'); let c = cuts.get(k); if (c) return c;
+  c = {k, img:null}; cuts.set(k, c); if (cuts.size > 30) cuts.delete(cuts.keys().next().value);
+  c.wait = (async () => {
+    if (!store.can.subject) throw new Error('subject adjustments need the Mac helper');
+    return c.img = await createImageBitmap(await store.cut(p, at));
+  })();
+  c.wait.catch(() => cuts.delete(k)); return c;
+}
+function partMask(p, q){   // several people in one selection become one mask; null while any is still on its way
+  const c = q.at.map(a => cutout(p, a)); if (!c.length || c.some(x => !x.img)) return null; if (c.length === 1) return c[0].img;
+  const k = c.map(x => x.k).join('#'); if (merged.has(k)) return merged.get(k);
+  const o = document.createElement('canvas'), x = o.getContext('2d'); o.width = c[0].img.width; o.height = c[0].img.height; x.globalCompositeOperation = 'lighten';
+  for (const q of c) x.drawImage(q.img, 0, 0, o.width, o.height);
+  merged.set(k, o); if (merged.size > 8) merged.delete(merged.keys().next().value); return o;
+}
+async function masksFor(p, e){ const l = e.parts.filter(active); await Promise.all(l.flatMap(q => q.at.map(a => cutout(p, a).wait))); return e.parts.map(q => active(q) ? partMask(p, q) : null); }
+
+/* ================= drawing (same code for screen and saved file) ================= */
+const FRAG = `#version 300 es
+precision highp float;
+in vec2 t; out vec4 o;
+uniform sampler2D img; uniform vec2 size, mid, src; uniform mat3 back; uniform int rot, eyes; uniform bool flip; uniform vec4 eye[32];
+uniform float a[36]; uniform sampler2D m0, m1, m2; uniform int parts, show; uniform bool inv[3];
+const vec3 Y = vec3(.2126,.7152,.0722);
+vec3 at(vec2 uv){ return texture(img, uv).rgb; }
+vec3 tone(vec3 c, int i){
+  float exp_ = a[i], con = a[i+1], hi = a[i+2], sh = a[i+3], warm = a[i+4], yel = a[i+5], tint = a[i+6], sat = a[i+7];
+  float y0 = dot(c, Y);
+  vec3 g = c*vec3(1.+.16*warm+.08*tint, 1.-.10*tint, 1.-.22*warm+.08*tint);
+  c = g*(y0/max(dot(g, Y), 1e-4));
+  float yellow = max(min(c.r, c.g)-c.b, 0.);
+  c.b += yellow*(yel < 0. ? -.75*yel : -.55*yel);
+  c = clamp(c, 0., 1.);
+  float k = 1. + 1.3*abs(exp_);
+  c = exp_ >= 0. ? 1.-pow(1.-c, vec3(k)) : pow(c, vec3(k));
+  float L = dot(c, Y), M = L;
+  M += (sh > 0. ? 1.5 : .85)*sh*L*pow(1.-L, 3.);
+  M += (hi < 0. ? 1.3 : .85)*hi*(1.-L)*L*L*L;
+  c = mix(c + (M-L), c*(M/max(L, 1e-4)), .75);
+  c = clamp(c, 0., 1.);
+  c = con >= 0. ? mix(c, c*c*(3.-2.*c), con*.85) : mix(c, .5+(c-.5)*.5, -con);
+  c = mix(vec3(dot(c, Y)), c, 1. + (sat > 0. ? .8 : 1.)*sat);
+  return clamp(c, 0., 1.);
+}
+float held(int i, vec2 uv){ float m = i == 0 ? texture(m0, uv).r : i == 1 ? texture(m1, uv).r : texture(m2, uv).r; return inv[i] ? 1. - m : m; }
+void main(){
+  vec2 p = (t - .5)*size + mid;
+  vec3 l = back*vec3(p, 1.);
+  if (l.z <= 0.) { o = vec4(0.); return; }
+  vec2 q = l.xy/l.z;
+  vec2 s = rot==0 ? q : rot==1 ? vec2(q.y,-q.x) : rot==2 ? -q : vec2(-q.y,q.x);
+  if (flip) s.x = -s.x;
+  vec2 uv = s/src + .5;
+  vec2 over = abs(uv-.5)*src - src*.5;
+  if (max(over.x, over.y) > 1.5) { o = vec4(0.); return; }
+  vec3 c = at(uv);
+  float detail = 0.;
+  if (max(max(a[8], a[17]), max(a[26], a[35])) > 0.) {
+    vec2 d = max(src.x, src.y)/2400./src;
+    vec3 b = (at(uv+vec2(d.x,0.))+at(uv-vec2(d.x,0.))+at(uv+vec2(0.,d.y))+at(uv-vec2(0.,d.y)))*.17
+           + (at(uv+d)+at(uv-d)+at(uv+vec2(d.x,-d.y))+at(uv+vec2(-d.x,d.y)))*.08;
+    detail = dot(c-b, Y);
+    c = clamp(c + detail*a[8]*1.6, 0., 1.);
+  }
+  for (int i = 0; i < eyes; i++) {
+    float d = distance(uv*src, eye[i].xy)/eye[i].z;
+    if (d > 1.1) continue;
+    float m = max(c.g, c.b), red = (c.r - m)/(c.r + .0235);
+    c = mix(c, vec3(min(c.g, c.b)*.9), (1. - smoothstep(.78, 1.1, d))*smoothstep(eye[i].w - .06, eye[i].w + .05, red));
+  }
+  c = tone(c, 0);
+  for (int i = 0; i < parts; i++) c = mix(c, tone(clamp(c + detail*a[i*9+17]*1.6, 0., 1.), i*9 + 9), held(i, uv));
+  if (show >= 0 && show < parts) c = mix(vec3(dot(c, Y)*.28), c, held(show, uv));
+  o = vec4(clamp(c, 0., 1.), 1.);
+}`;
+class Painter {
+  constructor(canvas){
+    this.cv = canvas;
+    const g = this.g = canvas.getContext('webgl2', {alpha:true, premultipliedAlpha:true, antialias:false});
+    if (!g) throw new Error('This browser has no WebGL 2');
+    const pr = g.createProgram();
+    for (const [type, src] of [[g.VERTEX_SHADER, `#version 300 es
+      out vec2 t; void main(){ vec2 v = vec2((gl_VertexID<<1)&2, gl_VertexID&2); t = vec2(v.x, 1.-v.y); gl_Position = vec4(v*2.-1., 0., 1.); }`], [g.FRAGMENT_SHADER, FRAG]]) {
+      const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s);
+      if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s));
+      g.attachShader(pr, s);
+    }
+    g.linkProgram(pr); g.useProgram(pr); g.bindVertexArray(g.createVertexArray());
+    this.u = new Proxy({}, {get:(o, n) => o[n] ??= g.getUniformLocation(pr, n)});
+    this.tex = g.createTexture(); g.bindTexture(g.TEXTURE_2D, this.tex);
+    for (const [a, b] of [[g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE],[g.TEXTURE_MIN_FILTER, g.LINEAR],[g.TEXTURE_MAG_FILTER, g.LINEAR]]) g.texParameteri(g.TEXTURE_2D, a, b);
+    this.held = []; g.uniform1i(this.u.img, 0); g.uniform1i(this.u.m0, 1); g.uniform1i(this.u.m1, 2); g.uniform1i(this.u.m2, 3);
+    this.max = Math.min(g.getParameter(g.MAX_TEXTURE_SIZE), g.getParameter(g.MAX_VIEWPORT_DIMS)[0]);
+  }
+  hold(i, mask){   // cut-outs sit beside the photo, one texture each
+    if (this.held[i]?.mask === mask) return; const g = this.g, old = this.held[i];
+    g.activeTexture(g.TEXTURE1 + i); const tex = old ? old.tex : g.createTexture(); g.bindTexture(g.TEXTURE_2D, tex);
+    for (const [a, b] of [[g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE],[g.TEXTURE_MIN_FILTER, g.LINEAR],[g.TEXTURE_MAG_FILTER, g.LINEAR]]) g.texParameteri(g.TEXTURE_2D, a, b);
+    g.texImage2D(g.TEXTURE_2D, 0, g.R8, g.RED, g.UNSIGNED_BYTE, mask); g.activeTexture(g.TEXTURE0); this.held[i] = {mask, tex};
+  }
+  load(img){ const g = this.g; g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, img); }
+  draw(p, e, region, w, h, masks = [], show = -1){
+    const {g, u, cv} = this;
+    if (cv.width !== w) cv.width = w; if (cv.height !== h) cv.height = h;
+    g.viewport(0, 0, w, h); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT);
+    g.uniform2f(u.size, region.w, region.h); g.uniform2f(u.mid, region.x, region.y);
+    g.uniform2f(u.src, p.w, p.h); g.uniformMatrix3fv(u.back, true, undoLens(lens(p, e))); g.uniform1i(u.rot, e.rot); g.uniform1i(u.flip, +e.flip);
+    g.uniform1i(u.eyes, e.eyes.length); if (e.eyes.length) g.uniform4fv(u.eye, e.eyes.flatMap(q => [q.x, q.y, q.r, q.t]));
+    const on = e.parts.map((q, i) => ({q, i, m:masks[i]})).filter(x => x.m).slice(0, 3), a = new Float32Array(36);
+    [e, ...on.map(x => x.q.v)].forEach((v, n) => COLOR.forEach(([k], j) => a[n*9 + j] = v[k]/100));
+    on.forEach((x, n) => this.hold(n, x.m));
+    g.uniform1fv(u.a, a); g.uniform1i(u.parts, on.length); g.uniform1iv(u.inv, [0, 1, 2].map(n => +!!on[n]?.q.inv)); g.uniform1i(u.show, on.findIndex(x => x.i === show));
+    g.drawArrays(g.TRIANGLES, 0, 3);
+  }
+}
+
+/* ================= where photos live =================
+   Three ways in, one set of commands:
+   - Helper:       the small Mac program (server.py) reads and writes the files, and can find eyes, cut people out and rescue.
+   - FolderStore on a real folder: Chrome, Edge and Arc let a page save straight into a folder you pick.
+   - FolderStore in memory:        everywhere else. Nothing on disk changes; finished photos come as a download.
+   FolderStore keeps the same files as server.py ("Editor Originals", "Not Keeping", editor-state.json),
+   so a folder can be opened either way. */
+const VERSION = '1.0.0', MAIN = 'Final Picks', ALL = 'All photos', KEEPSAFE = 'Editor Originals', OUT = 'Not Keeping', STATE = KEEPSAFE + '/editor-state.json';
+const isJpg = n => /\.jpe?g$/i.test(n) && !n.startsWith('.');
+const Helper = {
+  kind:'helper', can:{eyes:true, subject:true, rescue:true},
+  url: (p, kind, px) => `/img?set=${encodeURIComponent(p.set)}&id=${encodeURIComponent(p.id)}&kind=${kind}&px=${px}&v=${kind === 'src' ? p.sv : p.v}`,
+  async get(path){ const r = await fetch(path); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status); return r; },
+  async list(set){ return (await this.get('/api/list?set=' + encodeURIComponent(set || ''))).json(); },
+  async original(p){ return (await this.get(this.url(p, 'src', 0))).blob(); },
+  async eyes(p){ return (await (await this.get(`/api/eyes?set=${encodeURIComponent(p.set)}&id=${encodeURIComponent(p.id)}`)).json()).eyes; },
+  async cut(p, at){ return (await this.get(`/api/subject?set=${encodeURIComponent(p.set)}&id=${encodeURIComponent(p.id)}&x=${at[0]}&y=${at[1]}`)).blob(); },
+  async post(path, body){
+    const r = await fetch(path, {method:'POST', headers:{'X-Editor':'1'}, body:body instanceof Blob ? body : JSON.stringify(body)});
+    if (!r.ok && r.status !== 409) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+    return r.status === 409 ? null : r.json();
+  },
+};
+
+/* What a JPEG says about itself, read from its first part only: size, which way up, and where its camera info sits. */
+async function jpegInfo(blob){
+  for (const part of [262144, blob.size]) {
+    const b = new DataView(await blob.slice(0, part).arrayBuffer()), o = {w:0, h:0, turn:1, exif:null};
+    if (b.byteLength < 4 || b.getUint16(0) !== 0xFFD8) throw new Error('not a JPEG');
+    for (let i = 2; i + 9 < b.byteLength;) {
+      if (b.getUint8(i) !== 0xFF) break;
+      const m = b.getUint8(i + 1); if (m === 0xFF) { i++; continue; }
+      const n = b.getUint16(i + 2);
+      if (m === 0xE1 && !o.exif && i + 2 + n <= b.byteLength && b.getUint32(i + 4) === 0x45786966) { o.exif = [i, n + 2]; o.turn = exifWalk(b, i + 10).turn || 1; }
+      if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) { o.h = b.getUint16(i + 5); o.w = b.getUint16(i + 7); if (o.turn > 4) [o.w, o.h] = [o.h, o.w]; return o; }
+      if (m === 0xDA) break;
+      i += 2 + n;
+    }
+  }
+  throw new Error('unreadable JPEG');
+}
+/* Steps through camera info. With `fix`, sets upright + the new size, and wipes the tiny preview inside, which would still show the uncropped photo. */
+function exifWalk(b, t, end = b.byteLength, fix){
+  const le = b.getUint16(t) === 0x4949, u16 = p => b.getUint16(p, le), u32 = p => b.getUint32(p, le), out = {};
+  const put = (p, v) => u16(p + 2) === 3 ? b.setUint16(p + 8, v, le) : b.setUint32(p + 8, v, le);
+  const each = (at, fn) => { if (at + 2 > end) return 0; const n = u16(at); if (at + 6 + n*12 > end) return 0; for (let i = 0; i < n; i++) fn(u16(at + 2 + i*12), at + 2 + i*12); return at + 2 + n*12; };
+  try {
+    let sub = 0;
+    const next = each(t + u32(t + 4), (tag, p) => { if (tag === 0x0112) { out.turn = u16(p + 8); if (fix) put(p, 1); } if (tag === 0x8769) sub = t + u32(p + 8); });
+    if (!fix) return out;
+    if (sub) each(sub, (tag, p) => { if (tag === 0xA002) put(p, fix.w); if (tag === 0xA003) put(p, fix.h); });
+    if (next && u32(next)) {
+      let at = 0, n = 0; each(t + u32(next), (tag, p) => { if (tag === 0x0201) at = t + u32(p + 8); if (tag === 0x0202) n = u32(p + 8); });
+      for (let i = at; at && i < Math.min(end, at + n); i++) b.setUint8(i, 0);
+      b.setUint32(next, 0, le);
+    }
+    out.ok = true;
+  } catch {}
+  return out;
+}
+async function withCameraInfo(blob, original){   // the browser's JPEG has none; carry it over from the original
+  const a = await jpegInfo(original), made = await jpegInfo(blob); if (!a.exif) return blob;
+  const seg = await original.slice(a.exif[0], a.exif[0] + a.exif[1]).arrayBuffer(), v = new DataView(seg);
+  return exifWalk(v, 10, seg.byteLength, {w:made.w, h:made.h}).ok ? new Blob([blob.slice(0, 2), seg, blob.slice(2)], {type:'image/jpeg'}) : blob;
+}
+
+/* A real folder, through the browser's own "let this page edit files" permission. */
+class FolderDisk {
+  constructor(handle){ this.root = handle; this.name = handle.name; this.files = new Map(); this.saves = true; }
+  async scan(){
+    const walk = async (dir, at) => { const jobs = []; for await (const [n, h] of dir.entries()) { if (n.startsWith('.')) continue; if (h.kind === 'directory') jobs.push(walk(h, at + n + '/')); else if (isJpg(n) || at + n === STATE) jobs.push(h.getFile().then(f => this.files.set(at + n, {h, sig:FolderDisk.sig(f)}))); } await Promise.all(jobs); };
+    this.files.clear(); await walk(this.root, '');
+  }
+  static sig(f){ return `${f.size}-${Math.floor(f.lastModified)}000000`; }
+  async dir(path, make){ let d = this.root; const parts = path.split('/'), name = parts.pop(); for (const p of parts) d = await d.getDirectoryHandle(p, {create:make}); return [d, name]; }
+  async read(path){ return this.files.get(path).h.getFile(); }
+  async write(path, blob){   // the browser writes to a hidden copy and swaps it in on close, so a photo is never left half-written
+    const [d, name] = await this.dir(path, true), h = await d.getFileHandle(name, {create:true}), w = await h.createWritable();
+    try { await w.write(blob); await w.close(); } catch (e) { await w.abort?.().catch(() => {}); throw e; }
+    const f = await h.getFile(); if (f.size !== (blob.size ?? new Blob([blob]).size)) throw new Error('the file came out the wrong size');
+    this.files.set(path, {h, sig:FolderDisk.sig(f)});
+  }
+  async remove(path){ const [d, name] = await this.dir(path, false); await d.removeEntry(name); this.files.delete(path); }
+}
+/* A pretend folder for browsers that can't save into real ones. Ratings and slider settings are remembered between visits. */
+class MemoryDisk {
+  constructor(name, list){
+    this.name = name; this.files = new Map(); this.saves = false; this.key = 'photo-editor:' + name;
+    for (const [path, f] of list) if (isJpg(path.split('/').pop()) && !path.startsWith(KEEPSAFE + '/')) this.files.set(path, {f, sig:FolderDisk.sig(f)});
+    try { const s = localStorage.getItem(this.key); if (s) this.files.set(STATE, {f:new Blob([s]), sig:''}); } catch {}
+  }
+  async scan(){}
+  async read(path){ return this.files.get(path).f; }
+  async write(path, blob){
+    if (path === STATE) { try { localStorage.setItem(this.key, await blob.text()); } catch {} }
+    this.files.set(path, {f:blob, sig:`${blob.size}-${Date.now()}000000`});
+  }
+  async remove(path){ this.files.delete(path); }
+}
+
+class FolderStore {
+  constructor(disk){ this.disk = disk; this.kind = disk.saves ? 'folder' : 'memory'; this.can = {}; this.line = Promise.resolve(); this.dims = new Map(); this.shots = new Map(); this.jobs = []; this.busy = 0; this.undelivered = false; }
+  static same(a, b){ if (!a || !b) return false; const [s, t] = a.split('-'), [u, v] = b.split('-'); return s === u && Math.abs(t/1e6 - v/1e6) < 2.5; }   // size, and time to the millisecond
+  has(path){ return this.disk.files.has(path); }
+  sig(path){ return this.disk.files.get(path).sig; }
+  async open(){
+    await this.disk.scan(); this.state = {};
+    if (this.has(STATE)) { try { this.state = JSON.parse(await (await this.disk.read(STATE)).text()); } catch { throw new Error(`"${STATE}" is damaged, so nothing was opened. Rename that file and try again.`); } }
+    const tops = new Set(); let loose = false;
+    for (const f of this.disk.files.keys()) { if (f === STATE) continue; const top = f.includes('/') ? f.split('/')[0] : ''; if (!top) loose = true; else if (top !== KEEPSAFE && top !== OUT) tops.add(top); }
+    this.sets = tops.has(MAIN) ? [MAIN, ...['Edited', 'Bad'].filter(s => tops.has(s))] : loose || tops.size || this.ids(ALL).length ? [ALL] : [];
+    if (!this.sets.length) throw new Error('There are no JPG photos in that folder.');
+  }
+  base(set){ return set === ALL ? '' : set + '/'; }
+  ids(set){
+    const a = this.base(set), b = `${OUT}/${set}/`, out = new Set();
+    for (const f of this.disk.files.keys()) {
+      if (f === STATE) continue;
+      if (f.startsWith(b)) out.add(f.slice(b.length)); else if (f.startsWith(a) && !(set === ALL && (f.startsWith(KEEPSAFE + '/') || f.startsWith(OUT + '/')))) out.add(f.slice(a.length));
+    }
+    return [...out].sort((x, y) => x < y ? -1 : 1);
+  }
+  rec(set, id){ return (this.state[set] ??= {})[id] ??= {}; }
+  peek(set, id){ return this.state[set]?.[id] || {}; }
+  current(set, id){ const a = this.base(set) + id, b = `${OUT}/${set}/${id}`; if (this.has(a)) return a; if (this.has(b)) return b; throw new Error('photo not found: ' + id); }
+  backup(set, id){ return `${KEEPSAFE}/${set}/${id}`; }
+  rescued(set, id){ return this.backup(set, id).replace(/(\.[^.]+)$/, '.rescued$1'); }
+  source(set, id){ const r = this.rescued(set, id), b = this.backup(set, id); return this.peek(set, id).rescued && this.has(r) ? r : this.has(b) ? b : this.current(set, id); }
+  async keep(){ await this.disk.write(STATE, new Blob([JSON.stringify(this.state, null, 1)])); }
+  async copy(a, b){ if (this.has(b)) throw new Error('already there: ' + b); await this.disk.write(b, await this.disk.read(a)); }
+  async move(a, b){ await this.copy(a, b); await this.disk.remove(a); }   // copy() has checked the new file before the old one goes
+  inLine(fn){ const r = this.line.then(fn); this.line = r.catch(() => {}); return r; }   // one change at a time
+  async adopt(set, id){   // the file was changed by something else since our last save, or its saved original is gone: start from the file as it is
+    const r = this.peek(set, id), b = this.backup(set, id), s = this.sig(this.current(set, id));
+    if (this.has(b)) {
+      if (!r.sig || FolderStore.same(r.sig, s)) return false;
+      let n = 1; const old = () => b.replace(/(\.[^.]+)$/, `.older-${n}$1`); while (this.has(old())) n++;
+      await this.move(b, old()); if (this.has(this.rescued(set, id))) await this.disk.remove(this.rescued(set, id));
+    } else if (!r.edit) return false;
+    else if (!FolderStore.same(r.sig, s)) { r.done = 0; delete r.sig; return true; }   // same photo, opened fresh: draw the remembered edit again
+    else if (!(r.drawn ?? r.rev === r.done)) return false;   // still untouched; its newest edit just wasn't saved into it yet
+    for (const k of ['edit', 'rev', 'done', 'sig', 'rescued']) delete r[k];
+    return true;
+  }
+  async size(path){ const k = path + '|' + this.sig(path); if (!this.dims.has(k)) this.dims.set(k, await jpegInfo(await this.disk.read(path))); return this.dims.get(k); }
+  list(want){ return this.inLine(async () => {
+    const set = this.sets.includes(want) ? want : this.sets[0], photos = []; let fix = false, skipped = 0;
+    const ids = this.ids(set);
+    for (const id of ids) fix = await this.adopt(set, id) || fix;
+    if (fix) await this.keep();
+    for (let i = 0; i < ids.length; i += 12) photos.push(...await Promise.all(ids.slice(i, i + 12).map(async id => {
+      const cur = this.current(set, id), src = this.source(set, id), r = this.peek(set, id);
+      try { const {w, h} = await this.size(src); return {id, w, h, v:this.sig(cur), sv:this.sig(src), moved:cur !== this.base(set) + id, rating:r.rating ?? null, rescued:!!r.rescued, edit:r.edit ?? null, rev:r.rev || 0, done:r.done || 0, picked:set !== MAIN && (this.has(`${MAIN}/${id}`) || this.has(`${OUT}/${MAIN}/${id}`))}; }
+      catch { skipped++; return null; }
+    })));
+    return {event:this.disk.name, sets:this.sets, set, photos:photos.filter(Boolean), skipped};
+  }); }
+  async original(p){ return this.disk.read(this.source(p.set, p.id)); }
+  /* small versions for the screen, made here and kept: newest request first, big ones before thumbnails */
+  preview(p, kind, px){
+    const path = kind === 'src' ? this.source(p.set, p.id) : this.current(p.set, p.id), k = `${path}|${this.sig(path)}|${px}`;
+    if (this.shots.has(k)) { const s = this.shots.get(k); this.shots.delete(k); this.shots.set(k, s); return s; }
+    const s = new Promise((ok, no) => { this.jobs.push({path, px, ok, no}); this.next(); }); s.catch(() => this.shots.delete(k)); this.shots.set(k, s);
+    const big = [...this.shots.keys()].filter(x => x.endsWith('|2400')); if (big.length > 16) { const old = this.shots.get(big[0]); this.shots.delete(big[0]); old.then(u => setTimeout(() => URL.revokeObjectURL(u), 20000), () => {}); }
+    return s;
+  }
+  async next(){
+    if (this.busy >= 4 || !this.jobs.length) return; this.busy++;
+    let i = this.jobs.length - 1; for (let n = i; n >= 0; n--) if (this.jobs[n].px > 1000) { i = n; break; }
+    const {path, px, ok, no} = this.jobs.splice(i, 1)[0];
+    try {
+      const f = await this.disk.read(path), {w, h} = await this.size(path), k = Math.min(1, px/Math.max(w, h));
+      const b = await createImageBitmap(f, {resizeWidth:Math.round(w*k), resizeHeight:Math.round(h*k), resizeQuality:'high'}), c = document.createElement('canvas');
+      c.width = Math.round(w*k); c.height = Math.round(h*k); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close();
+      const out = await new Promise(r => c.toBlob(r, 'image/jpeg', px > 1000 ? .93 : .85)); if (!out) throw new Error('no preview'); ok(URL.createObjectURL(out));
+    } catch (e) { no(e); }
+    this.busy--; this.next();
+  }
+  post(path, d){ return this.inLine(async () => {
+    const u = new URL(path, 'http://x'), q = u.searchParams, what = u.pathname.split('/').pop(); if (what !== 'sort') this.undelivered = true;
+    if (what === 'render') return this.render(q.get('set'), q.get('id'), +q.get('rev'), d);
+    if (what === 'rate') { for (const id of d.ids) this.current(d.set, id); for (const id of d.ids) this.rec(d.set, id).rating = d.rating; await this.keep(); }
+    else if (what === 'edit') { this.current(d.set, d.id); const r = this.rec(d.set, d.id); if (d.rev >= (r.rev || 0)) { r.edit = d.edit; r.rev = d.rev; await this.keep(); } }
+    else if (what === 'pick') { if (!this.has(`${MAIN}/${d.id}`) && !this.has(`${OUT}/${MAIN}/${d.id}`)) await this.copy(this.current(d.set, d.id), `${MAIN}/${d.id}`); }
+    else if (what === 'sort') {
+      const n = {moved:0, back:0};
+      for (const id of this.ids(d.set)) { const no = this.peek(d.set, id).rating === 'no', a = this.base(d.set) + id, b = `${OUT}/${d.set}/${id}`, [from, to] = no ? [a, b] : [b, a]; if (this.has(from) && !this.has(to)) { const r = this.peek(d.set, id), ours = FolderStore.same(r.sig, this.sig(from)); await this.move(from, to); if (ours) r.sig = this.sig(to); no ? n.moved++ : n.back++; } }
+      await this.keep(); return n;
+    } else throw new Error('no such command');
+    return {ok:true};
+  }); }
+  async render(set, id, rev, blob){
+    const r = this.rec(set, id); if (rev !== (r.rev || 0)) return null;
+    const cur = this.current(set, id), b = this.backup(set, id);
+    if (blob.size) {
+      if (!this.has(b)) await this.copy(cur, b);
+      await this.disk.write(cur, await withCameraInfo(blob, await this.disk.read(b)));
+    } else if (this.has(b)) await this.disk.write(cur, await this.disk.read(this.source(set, id)));
+    r.done = rev; r.sig = this.sig(cur); r.drawn = !!blob.size; await this.keep();
+    return {v:this.sig(cur), sv:this.sig(this.source(set, id)), done:rev};
+  }
+  async delivery(set){   // what a download should hold: the keepers if any are marked, otherwise everything not turned down
+    const ids = this.ids(set), kept = ids.filter(id => this.peek(set, id).rating === 'keep'), list = kept.length ? kept : ids.filter(id => this.peek(set, id).rating !== 'no');
+    return Promise.all(list.map(async id => ({name:id, file:await this.disk.read(this.current(set, id))})));
+  }
+}
+/* One .zip, stored as is (JPEGs don't shrink). */
+async function zip(list, tell){
+  const T = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n; }), parts = [], dir = []; let at = 0;
+  if (list.reduce((n, x) => n + x.file.size + 300, 0) > 4e9) throw new Error('that is over 4 GB. Mark fewer photos Keep and download in parts');
+  for (const [i, {name, file}] of list.entries()) {
+    tell?.(i + 1); const b = new Uint8Array(await file.arrayBuffer()); let c = ~0; for (let j = 0; j < b.length; j++) c = T[(c ^ b[j]) & 255] ^ (c >>> 8); c = ~c >>> 0;
+    const n = new TextEncoder().encode(name), d = new Date(), day = (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1;
+    const head = extra => { const v = new DataView(new ArrayBuffer(extra ? 46 : 30)); let o = 0; const w = (x, s) => { s === 4 ? v.setUint32(o, x, true) : v.setUint16(o, x, true); o += s; }; w(extra ? 0x02014b50 : 0x04034b50, 4); if (extra) w(20, 2); w(20, 2); w(0x800, 2); w(0, 2); w(time, 2); w(day, 2); w(c, 4); w(b.length, 4); w(b.length, 4); w(n.length, 2); w(0, 2); if (extra) { w(0, 2); w(0, 2); w(0, 2); w(0, 4); w(at, 4); } return v.buffer; };
+    parts.push(head(false), n, file); dir.push(head(true), n); at += 30 + n.length + b.length;
+  }
+  const size = dir.reduce((n, x) => n + x.byteLength, 0), e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, list.length, true); e.setUint16(10, list.length, true); e.setUint32(12, size, true); e.setUint32(16, at, true);
+  return new Blob([...parts, ...dir, e.buffer], {type:'application/zip'});
+}
+
+/* ================= saving ================= */
+const S = {set:'', sets:[], photos:[], by:new Map(), filter:'all', sel:new Set(), anchor:null, undo:[], look:null, down:false};
+let store = Helper;
+const post = (path, body) => store.post(path, body);
+/* Shows a photo in an <img>: at once when there's an address for it, otherwise as soon as its small version is made. */
+function showIn(im, p, px){
+  const u = p.local || store.url?.(p, 'cur', px); if (u) { im.want = null; if (im.getAttribute('src') !== u) im.src = u; return; }
+  const want = `${p.set}|${p.id}|${p.v}|${px}`; if (im.want === want) return; im.want = want;
+  store.preview(p, 'cur', px).then(x => { if (im.want === want) im.src = x; }).catch(() => { if (im.want === want) im.want = null; });
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+/* Small changes (ratings, slider values) go out in order and are retried until they land. */
+const trouble = err => store.kind === 'helper' && err instanceof TypeError ? 'offline' : err.name === 'NotAllowedError' ? 'the browser took back permission to this folder. Press Open another folder and pick it again' : err.message;
+let outbox = [], sending = false, problem = '';
+function send(path, body, key){
+  if (key) outbox = outbox.filter((o, i) => o.key !== key || (sending && i === 0));
+  outbox.push({path, body, key}); status(); pump();
+}
+async function pump(){
+  if (sending) return; sending = true;
+  while (outbox.length) {
+    const job = outbox[0];
+    try { await post(job.path, job.body); outbox.shift(); problem = ''; }
+    catch (err) {
+      problem = trouble(err); status();
+      if (problem !== 'offline' && (job.tries = (job.tries || 0) + 1) > 4) { outbox.shift(); toast("Couldn't save a change: " + problem); continue; }   // don't let one bad change hold up the rest
+      await wait(problem === 'offline' ? 2500 : 600);
+    }
+  }
+  sending = false; status();
+}
+/* Finished photos are drawn at full size one at a time, then handed to the helper to write. */
+const queue = []; let rendering = null, exporter = null;
+const dirty = p => p.rev !== p.done;
+function save(p){ if (dirty(p) && !queue.includes(p)) { queue.push(p); status(); work(); } }
+async function work(){
+  if (rendering) return;
+  while ((rendering = queue.shift())) {
+    const p = rendering, rev = p.rev; let tries = 0;
+    for (;;) {
+      try {
+        while (outbox.length) await wait(60);
+        if (p.rev !== rev) { queue.push(p); break; }
+        const blob = changed(p) ? await renderFull(p) : new Blob([]);
+        const r = await post(`/api/render?set=${encodeURIComponent(p.set)}&id=${encodeURIComponent(p.id)}&rev=${rev}`, blob);
+        problem = '';
+        if (r && p.rev === rev) {
+          p.v = r.v; p.sv = r.sv; p.done = rev; p.failed = false;
+          if (p.local) { const old = p.local; p.local = null; setTimeout(() => URL.revokeObjectURL(old), 4000); }
+          retile(p);
+        } else if (dirty(p)) queue.push(p);
+        break;
+      } catch (err) {
+        problem = trouble(err) === 'offline' ? 'offline' : `${short(p)}: ${trouble(err)}`;
+        status();
+        if (problem !== 'offline' && ++tries > 3) { p.failed = true; toast(`Couldn't save ${short(p)}. Its original is safe.`); break; }
+        await wait(2500);
+      }
+    }
+    status();
+  }
+  status();
+}
+async function renderFull(p){
+  exporter ??= new Painter(document.createElement('canvas'));
+  const bmp = await decodeFull(p);
+  if (bmp.width !== p.w || bmp.height !== p.h) throw new Error('size mismatch');
+  const e = full(p), [w, h] = outSize(e.c);
+  if (Math.max(p.w, p.h) > exporter.max) throw new Error('photo is too large for this graphics chip');
+  const masks = await masksFor(p, e); exporter.load(bmp); bmp.close(); exporter.draw(p, e, e.c, w, h, masks);
+  if (exporter.g.isContextLost()) { exporter = null; throw new Error('graphics hiccup'); }
+  const blob = await new Promise(ok => exporter.cv.toBlob(ok, 'image/jpeg', .95));
+  if (!blob) throw new Error('could not make the JPEG');
+  return blob;
+}
+function status(){
+  const n = S.photos.filter(p => dirty(p) && !p.failed).length, f = S.photos.filter(p => p.failed).length;
+  const text = problem === 'offline' ? "Not saving: open Photo Editor again, then come back here" : problem ? 'Problem saving: ' + problem
+    : f ? `${f} couldn't be saved` : n ? `Saving ${n} ${n === 1 ? 'photo' : 'photos'}…` : outbox.length ? 'Saving…' : store.kind !== 'memory' ? 'All saved' : store.undelivered ? 'Not downloaded yet' : 'Ready';
+  for (const id of ['status', 'vstatus']) { $(id).textContent = text; $(id).classList.toggle('bad', !!problem || !!f); }
+}
+addEventListener('beforeunload', ev => { if (outbox.length || store.undelivered && store.kind === 'memory' || S.photos.some(p => dirty(p) && !p.failed)) { if (V) save(cur()); ev.preventDefault(); } });
+
+/* ================= loading, rating, undo ================= */
+const short = p => p.id.split('/').pop().replace(/\.jpe?g$/i, '');
+async function open_(set){
+  const d = await store.list(set);
+  const kept = new Map([...S.photos].map(p => [p.set + '|' + p.id, p]));   // keep unsaved work if a folder is reopened
+  S.set = d.set; S.sets = d.sets; S.sel.clear(); S.undo = [];
+  S.photos = d.photos.map(p => { p.set = d.set; const k = kept.get(d.set + '|' + p.id); return k && dirty(k) ? k : p; });
+  S.by = new Map(S.photos.map(p => [p.id, p]));
+  $('sets').innerHTML = ''; for (const s of S.sets) $('sets').add(new Option(s, s, false, s === S.set));
+  $('sets').hidden = S.sets.length < 2; $('another').hidden = store.kind === 'helper'; $('download').hidden = store.kind !== 'memory'; $('seleyes').hidden = !store.can.eyes; $('rescueblock').hidden = !store.can.rescue;
+  if (d.skipped) toast(`${d.skipped} ${d.skipped === 1 ? 'file' : 'files'} couldn't be read and ${d.skipped === 1 ? 'was' : 'were'} skipped`);
+  document.title = (store.kind === 'helper' ? S.set : d.event) + ' · Photo Editor';
+  for (const p of S.photos) save(p);
+  grid(); status();
+}
+function rate(list, rating, remember = true){
+  if (remember) S.undo.push({type:'rate', was:list.map(p => [p.id, p.rating])});
+  for (const p of list) { p.rating = rating; retile(p); }
+  send('/api/rate', {set:S.set, ids:list.map(p => p.id), rating});
+  counts();
+}
+function setEdit(p, e){
+  // a picked subject is remembered even before its sliders move
+  p.edit = neutral(e) && !e.parts.length ? null : e; p.rev = Math.max(Date.now(), p.rev + 1); p.failed = false;
+  send('/api/edit', {set:p.set, id:p.id, edit:p.edit, rev:p.rev}, 'e' + p.set + p.id);
+}
+function undo(){
+  const u = S.undo.pop(); if (!u) return toast('Nothing to undo');
+  if (u.type === 'rate') {
+    const groups = new Map();
+    for (const [id, r] of u.was) groups.set(r, [...(groups.get(r) || []), S.by.get(id)]);
+    for (const [r, l] of groups) rate(l, r, false);
+    if (V && u.was.length === 1) jump(u.was[0][0]);
+  } else {
+    for (const [id, e] of u.was) { const p = S.by.get(id); setEdit(p, e ? clone(e) : blank(p)); if (!V || cur() !== p) save(p); }
+    if (V) { if (u.was.length === 1 && cur().id !== u.was[0][0]) jump(u.was[0][0]); else { sync(); paint(); later(); } }
+  }
+  if (V) rates();
+}
+let toastT; function toast(m){ $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 2600); }
+
+/* ================= grid ================= */
+const FILTERS = [['all','All'],['none','Not rated'],['keep','Keep'],['maybe','Maybe'],['no',"Don't keep"]];
+const match = p => S.filter === 'all' || (S.filter === 'none' ? !p.rating : p.rating === S.filter);
+const visible = () => S.photos.filter(match);
+function counts(){
+  $('filters').innerHTML = '';
+  for (const [k, name] of FILTERS) {
+    const n = k === 'all' ? S.photos.length : S.photos.filter(p => k === 'none' ? !p.rating : p.rating === k).length;
+    const b = document.createElement('button'); b.innerHTML = `${name}<span class="count">${n}</span>`;
+    b.classList.toggle('on', S.filter === k); b.setAttribute('aria-pressed', S.filter === k);
+    b.onclick = () => { S.filter = k; S.sel.clear(); grid(); }; $('filters').append(b);
+  }
+  const out = S.photos.filter(p => p.rating === 'no' && !p.moved).length, back = S.photos.filter(p => p.rating !== 'no' && p.moved).length;
+  $('sort').hidden = !(out || back);
+  $('sort').textContent = out ? `Move ${out} don't-${out === 1 ? 'keep' : 'keeps'} out` : `Bring ${back} back`;
+}
+function fillTile(t, p){
+  t.className = 'tile' + (p.rating === 'no' ? ' no' : '') + (S.sel.has(p.id) ? ' sel' : '');
+  t.style.width = `calc(var(--th,190px) * ${aspect(p).toFixed(4)})`;
+  if (t.seen || store.url) showIn(t.querySelector('img'), p, 480); else { t.photo = p; nearby.observe(t); }
+  const tag = t.querySelector('.tag'); tag.hidden = !p.rating; tag.className = 'tag ' + (p.rating || ''); tag.textContent = NAMES[p.rating] || '';
+  const m = t.querySelector('.mark'); m.hidden = !(p.moved || changed(p)); m.textContent = p.moved ? 'Moved out' : 'Edited';
+  t.querySelector('.pick').textContent = S.sel.has(p.id) ? '✓' : '';
+  t.setAttribute('aria-label', short(p) + (p.rating ? ', ' + NAMES[p.rating] : ''));
+}
+const tiles = new Map();
+/* Without the helper, small versions are made in the browser, so only for photos that are on screen or about to be. */
+const nearby = new IntersectionObserver(list => { for (const x of list) if (x.isIntersecting) { const t = x.target; nearby.unobserve(t); t.seen = true; showIn(t.querySelector('img'), t.photo, 480); } }, {rootMargin:'300px'});
+function retile(p){
+  if (p.set !== S.set) return;
+  if (tiles.has(p.id)) fillTile(tiles.get(p.id), p);
+  const s = V && V.strip.get(p.id); if (s) fillStrip(s, p);
+}
+function grid(){
+  counts(); tiles.clear(); const g = $('grid'); g.innerHTML = '';
+  const groups = new Map(); for (const p of visible()) { const k = p.id.includes('/') ? p.id.slice(0, p.id.lastIndexOf('/')) : S.set; groups.set(k, [...(groups.get(k) || []), p]); }
+  if (!groups.size) g.innerHTML = `<p class="empty">${S.photos.length ? 'No photos here yet.' : 'This folder is empty.'}</p>`;
+  for (const [name, list] of groups) {
+    const h = document.createElement('div'); h.className = 'head'; h.innerHTML = '<h2></h2><button></button><button class="plain">Select all</button>';
+    h.children[0].textContent = name; h.children[1].textContent = list.length === 1 ? 'Open it' : `Look through ${list.length}`;
+    h.children[1].onclick = () => enter(list, 0);
+    h.children[2].onclick = () => { for (const p of list) S.sel.add(p.id); selection(); };
+    const box = document.createElement('div'); box.className = 'tiles';
+    for (const p of list) {
+      const t = document.createElement('button'); t.dataset.id = p.id;
+      t.innerHTML = '<img loading="lazy" decoding="async" alt=""><span class="tag"></span><span class="mark"></span><span class="pick"></span>';
+      fillTile(t, p); tiles.set(p.id, t); box.append(t);
+      t.onclick = ev => {
+        if (ev.shiftKey && S.anchor) { const ids = visible().map(q => q.id), a = ids.indexOf(S.anchor), b = ids.indexOf(p.id); if (a >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) S.sel.add(ids[i]); selection(); }
+        else if (ev.metaKey || ev.ctrlKey || S.sel.size || ev.target.closest('.pick')) { S.sel.has(p.id) ? S.sel.delete(p.id) : S.sel.add(p.id); S.anchor = p.id; selection(); }
+        else { const l = visible(); enter(l, l.indexOf(p)); }
+      };
+    }
+    g.append(h, box);
+  }
+  selection();
+}
+const selected = () => S.photos.filter(p => S.sel.has(p.id));
+function selection(){
+  for (const [id, t] of tiles) fillTile(t, S.by.get(id));
+  $('selbar').hidden = !S.sel.size; $('grid').classList.toggle('picking', S.sel.size > 0);
+  $('selcount').textContent = `${S.sel.size} selected`; $('selpaste').hidden = !S.look;
+}
+for (const b of $('selbar').querySelectorAll('[data-r]')) b.onclick = () => { const l = selected(); rate(l, b.dataset.r); toast(`${l.length} marked ${NAMES[b.dataset.r]}`); S.sel.clear(); S.filter === 'all' ? selection() : grid(); };
+$('selnone').onclick = () => { S.sel.clear(); selection(); };
+$('seldeal').onclick = () => enter(selected(), 0);
+$('selpaste').onclick = () => { const l = selected(); pasteTo(l); S.sel.clear(); selection(); };
+$('sets').onchange = ev => open_(ev.target.value).catch(offline);
+$('size').oninput = ev => { $('grid').style.setProperty('--th', ev.target.value + 'px'); try { localStorage.th = ev.target.value; } catch {} };
+$('sort').onclick = async () => {
+  $('sort').disabled = true;
+  try {
+    while (outbox.length || rendering) await wait(80);
+    const r = await post('/api/sort', {set:S.set}); await open_(S.set);
+    toast([r.moved && `${r.moved} moved to Not Keeping`, r.back && `${r.back} brought back`].filter(Boolean).join(', ') || 'Nothing to move');
+  } catch (e) { toast("That didn't work: " + e.message); }
+  $('sort').disabled = false;
+};
+
+/* ================= one photo ================= */
+let V = null, P = null;
+const cur = () => V.list[V.i];
+const mid = $('mid'), midImg = mid.querySelector('img'), cv = mid.querySelector('canvas'), stage = $('stage'), track = $('track');
+const ready = new Map();   // original previews, loaded a few ahead
+function source(p){
+  const k = p.set + p.id + p.sv;
+  if (!ready.has(k)) {
+    const im = new Image(), at = store.url ? Promise.resolve(store.url(p, 'src', 2400)) : store.preview(p, 'src', 2400);
+    ready.set(k, at.then(u => { im.src = u; return im.decode(); }).then(() => im).catch(e => { ready.delete(k); throw e; }));
+    if (ready.size > 9) ready.delete(ready.keys().next().value);
+  }
+  return ready.get(k);
+}
+function enter(list, i){
+  if (!list.length) return;
+  V = {list, i, crop:false, z:1, px:0, py:0, e:null, tok:0, strip:new Map(), full:false};
+  P ??= new Painter(cv);
+  $('home').hidden = true; $('view').hidden = false;
+  const s = $('strip'); s.innerHTML = '';
+  list.forEach((p, n) => { const b = document.createElement('button'); b.innerHTML = '<img loading="lazy" alt=""><span class="dot"></span>'; fillStrip(b, p); b.onclick = () => go(n); s.append(b); V.strip.set(p.id, b); });
+  show();
+}
+function fillStrip(b, p){ b.style.width = Math.round(52*aspect(p)) + 'px'; if (b.seen || store.url) showIn(b.firstChild, p, 480); else { b.photo = p; nearby.observe(b); } b.lastChild.className = 'dot ' + (p.rating || ''); b.setAttribute('aria-label', short(p)); }
+function leave(){   // keep what's on screen as a stand-in until the real file is written
+  clearTimeout(idle); const p = cur();
+  if (V.crop) { V.crop = false; cropUI(); }
+  if (dirty(p) && V.drawn) {
+    V.before = false; V.show = -1; paint();
+    cv.toBlob(b => { if (b && dirty(p)) { if (p.local) URL.revokeObjectURL(p.local); p.local = URL.createObjectURL(b); retile(p); if (V && !V.anim) sides(); } }, 'image/jpeg', .9);
+  }
+  save(p);
+}
+function exit(){
+  leave(); const id = cur().id; V.raw?.close(); V.eye = V.pick = false; eyeUI(); pickUI(); V = null; $('view').hidden = true; $('home').hidden = false; S.sel.clear(); grid();
+  const t = tiles.get(id); if (t) { t.scrollIntoView({block:'center'}); t.focus({preventScroll:true}); }
+}
+function jump(id){ const n = V.list.findIndex(p => p.id === id); if (n >= 0 && n !== V.i) go(n); }
+function place(el, a, pad = 18){   // fit a shape inside the stage
+  const W = stage.clientWidth - pad*2, H = stage.clientHeight - pad*2, w = Math.min(W, H*a);
+  el.style.width = w + 'px'; el.style.height = w/a + 'px'; return w;
+}
+function sides(){
+  for (const [el, n] of [['prev', V.i-1], ['next', V.i+1]]) {
+    const im = $(el).firstChild, p = V.list[n]; im.hidden = !p;
+    if (p) { showIn(im, p, 2400); place(im, aspect(p)); }
+  }
+  $('goprev').hidden = V.i === 0; $('gonext').hidden = V.i === V.list.length - 1;
+}
+async function show(){
+  const p = cur(), tok = ++V.tok;
+  V.raw?.close(); V.raw = V.loading = null; V.eye = V.pick = false; V.part = V.show = -1; eyeUI(); pickUI();
+  V.e = full(p); V.drawn = V.full = V.before = false; V.z = 1; V.px = V.py = 0; zoomCSS();
+  track.style.transition = 'none'; track.style.transform = '';
+  if (!p.local && !store.url) { midImg.want = null; midImg.removeAttribute('src'); } showIn(midImg, p, 2400); midImg.hidden = false; place(midImg, aspect(p)); cv.hidden = true;
+  $('vname').textContent = short(p); $('vpos').textContent = `${V.i + 1} of ${V.list.length}`;
+  $('addpick').hidden = S.set === S.sets[0] || !S.sets.includes('Final Picks'); $('addpick').disabled = p.picked; $('addpick').textContent = p.picked ? 'In Final Picks' : 'Add to Final Picks';
+  for (const [id, b] of V.strip) b.classList.toggle('now', id === p.id);
+  const b = V.strip.get(p.id); $('strip').scrollLeft = b.offsetLeft - $('strip').offsetLeft - $('strip').clientWidth/2 + b.offsetWidth/2;
+  rates(); sync(); sides(); cropUI(); rescueUI();
+  try {
+    const im = await source(p); if (!V || V.tok !== tok) return;
+    P.load(im); V.drawn = true; cv.hidden = false; paint(); midImg.hidden = true;
+  } catch { if (V && V.tok === tok) toast("Couldn't load this photo"); return; }
+  for (const n of [V.i+1, V.i+2, V.i-1]) if (V.list[n]) source(V.list[n]).catch(() => {});
+}
+const PAD = 40;
+function frameView(c){ const W = stage.clientWidth, H = stage.clientHeight, s = Math.min((W - PAD*2)/c.w, (H - PAD*2)/c.h); return {x:c.x, y:c.y, w:W/s, h:H/s}; }
+function paint(){
+  if (!V || !V.drawn) return;
+  const p = cur(), {rot, flip, ang, tv, th} = V.e, e = V.before ? Object.assign(blank(p), V.crop ? {rot, flip, ang, tv, th} : {}) : V.e;
+  if (V.crop) {
+    const W = stage.clientWidth, H = stage.clientHeight, r = V.view || frameView(V.e.c), k = Math.min(devicePixelRatio, 2), s = V.css = W/r.w;
+    P.draw(p, e, r, Math.round(W*k), Math.round(H*k), e.parts.map(q => partMask(p, q))); cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    const c = V.e.c, b = $('box').style;
+    b.width = c.w*s + 'px'; b.height = c.h*s + 'px'; b.left = W/2 + (c.x - c.w/2 - r.x)*s + 'px'; b.top = H/2 + (c.y - c.h/2 - r.y)*s + 'px';
+    return rings();
+  }
+  const r = e.c, k = V.full ? 1 : Math.min(1, 2400/Math.max(p.w, p.h));
+  P.draw(p, e, r, Math.max(1, Math.round(r.w*k)), Math.max(1, Math.round(r.h*k)), e.parts.map(q => partMask(p, q)), V.before || V.leaving ? -1 : V.show);
+  V.css = place(cv, r.w/r.h)/r.w; rings();
+}
+function reframe(){   // after a handle is let go, glide so the new frame fills the space again
+  const a = V.view, me = V, t0 = performance.now(); if (!a) return;
+  const still = matchMedia('(prefers-reduced-motion:reduce)').matches, step = () => {
+    if (V !== me || V.view !== a && V.view !== me.glide) return;
+    const t = still ? 1 : Math.min(1, (performance.now() - t0)/180), q = 1 - (1 - t)**3, b = frameView(V.e.c);
+    V.view = V.glide = t < 1 ? {x:a.x + (b.x-a.x)*q, y:a.y + (b.y-a.y)*q, w:a.w + (b.w-a.w)*q, h:a.h + (b.h-a.h)*q} : null;
+    paint(); if (t < 1) requestAnimationFrame(step);
+  }; step();
+}
+let raf = 0; const repaint = () => { raf ||= requestAnimationFrame(() => { raf = 0; paint(); }); };
+let idle; const later = () => { clearTimeout(idle); idle = setTimeout(() => V && !V.crop && save(cur()), 4000); };
+function go(n, anim = true){
+  if (!V || V.anim || n === V.i || n < 0 || n >= V.list.length) { if (V && !V.anim) settle(); return; }
+  const d = n - V.i; leave(); V.tok++;
+  const finish = () => { V.anim = false; V.i = n; show(); };
+  if (!anim || Math.abs(d) > 1 || matchMedia('(prefers-reduced-motion:reduce)').matches) return finish();
+  const me = V; V.anim = true; track.style.transition = 'transform .17s ease-out'; track.style.transform = `translateX(${-102*d}%)`;
+  setTimeout(() => V === me && finish(), 175);
+}
+function settle(){ track.style.transition = 'transform .16s ease-out'; track.style.transform = ''; $('stamp').style.opacity = 0; }
+function rates(){ for (const b of $('rates').children) { const on = cur().rating === b.dataset.r; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } }
+let stampT;
+function judge(r){
+  if (V.anim) return;
+  const p = cur(), off = p.rating === r; rate([p], off ? null : r); rates();
+  const s = $('stamp'); s.className = off ? 'none' : r; s.textContent = off ? 'Rating cleared' : NAMES[r]; s.style.transition = 'none'; s.style.opacity = 1;
+  clearTimeout(stampT); stampT = setTimeout(() => { s.style.transition = 'opacity .25s'; s.style.opacity = 0; }, 380);
+  if (off) return settle();
+  if (V.i < V.list.length - 1) go(V.i + 1);
+  else { settle(); toast("That's the last one. All photos takes you back."); }
+}
+for (const b of $('rates').children) b.onclick = () => judge(b.dataset.r);
+$('goprev').onclick = () => go(V.i - 1); $('gonext').onclick = () => go(V.i + 1);
+$('back').onclick = exit; $('undo').onclick = undo;
+$('addpick').onclick = async () => { const p = cur(); try { save(p); while (dirty(p) && !p.failed) await wait(80); await post('/api/pick', {set:p.set, id:p.id}); p.picked = true; if (V && cur() === p) { $('addpick').disabled = true; $('addpick').textContent = 'In Final Picks'; } toast(`${short(p)} added to Final Picks`); } catch (e) { toast("Couldn't add it: " + e.message); } };
+
+/* ---- sliders ---- */
+let held;   // the edit as it was before the current drag, for undo
+function hold_(){ if (held === undefined) held = clone(cur().edit); }
+function done_(){ if (held === undefined) return; if (JSON.stringify(held) !== JSON.stringify(cur().edit)) S.undo.push({type:'edit', was:[[cur().id, held]]}); held = undefined; }
+function change(){ setEdit(cur(), V.e); V.e = clone(V.e); repaint(); later(); status(); }
+const inputs = {};
+function slider(box, key, name, min, max, step, set){
+  const d = document.createElement('div'); d.className = 'sl';
+  d.innerHTML = `<label for="s-${key}">${name}</label><output title="Click to reset"></output><input id="s-${key}" type="range" min="${min}" max="${max}" step="${step}">`;
+  const [, out, inp] = d.children; box.append(d);
+  inputs[key] = v => {
+    inp.value = v; out.textContent = (v > 0 && min < 0 ? '+' : '') + (step < 1 ? (+v).toFixed(1) + '°' : v);
+    const a = (0 - min)/(max - min)*100, b = (v - min)/(max - min)*100;
+    inp.style.setProperty('--fill', `linear-gradient(90deg,#4b4b4b ${Math.min(a, b)}%,#ddd ${Math.min(a, b)}%,#ddd ${Math.max(a, b)}%,#4b4b4b ${Math.max(a, b)}%)`);
+  };
+  const apply = v => { hold_(); if (Math.abs(v) < (step < 1 ? .25 : 3)) v = 0; set(v); inputs[key](v); change(); };
+  inp.oninput = () => apply(+inp.value); inp.onchange = done_; inp.onpointerup = () => setTimeout(() => inp.blur());
+  out.onclick = () => { apply(0); done_(); };
+}
+for (const [k, name, min] of COLOR) slider($('sliders'), k, name, min, 100, 1, v => { if (V.pick) pickMode(false); V.show = -1; vals()[k] = v; });
+/* ---- the dial: straighten, and tilt up/down or left/right ---- */
+const TURNS = [['ang','Straighten',45],['tv','Vertical',30],['th','Horizontal',30]], PX = 7; let turn = 'ang', pre = null;
+for (const [k, name] of TURNS) { const b = document.createElement('button'); b.dataset.k = k; b.innerHTML = `${name}<output></output>`; b.title = 'Double-click for zero'; b.onclick = () => { turn = k; dial(); }; b.ondblclick = () => { setTurn(0); endTurn(); }; $('turns').append(b); }
+function dial(){
+  const [, name, max] = TURNS.find(q => q[0] === turn), v = V.e[turn], tk = $('ticks'), r = $('ruler');
+  if (tk.dataset.max !== String(max)) { tk.dataset.max = max; tk.innerHTML = ''; for (let i = -max; i <= max; i++) { const m = document.createElement('i'); m.style.left = i*PX + 'px'; m.className = i === 0 ? 'five zero' : i % 5 ? '' : 'five'; tk.append(m); } }
+  tk.style.transform = `translateX(${-v*PX}px)`;
+  for (const b of $('turns').children) { const x = V.e[b.dataset.k]; b.classList.toggle('on', b.dataset.k === turn); b.setAttribute('aria-pressed', b.dataset.k === turn); b.lastChild.textContent = (x > 0 ? '+' : '') + x.toFixed(1) + '°'; }
+  for (const [a, x] of [['label', name], ['valuemin', -max], ['valuemax', max], ['valuenow', v], ['valuetext', v.toFixed(1) + ' degrees']]) r.setAttribute('aria-' + a, x);
+}
+function setTurn(v){
+  const p = cur(), max = TURNS.find(q => q[0] === turn)[2]; hold_(); v = Math.round(clamp(v, -max, max)*10)/10 || 0;
+  pre ??= {c:clone(V.e.c), at:through(undoLens(lens(p, V.e)), V.e.c.x, V.e.c.y)};   // what's in the middle of the frame stays there
+  V.e[turn] = v;
+  if (V.e.auto) V.e.c = biggest(p, V.e);
+  else { const [x, y] = through(lens(p, V.e), ...pre.at), c = {...pre.c, x, y}; V.e.c = scaled(c, Math.min(1, room(edges(p, V.e), c))); }
+  V.view = null; dial(); change();
+}
+function endTurn(){ pre = null; done_(); }
+$('ruler').onpointerdown = ev => {
+  const r = $('ruler'); r.setPointerCapture(ev.pointerId); const x0 = ev.clientX, v0 = V.e[turn];
+  r.onpointermove = m => { let v = v0 - (m.clientX - x0)/PX; if (Math.abs(v) < .5) v = 0; setTurn(v); };
+  r.onpointerup = r.onpointercancel = () => { r.onpointermove = r.onpointerup = r.onpointercancel = null; endTurn(); };
+};
+let slow; const soon = fn => { clearTimeout(slow); slow = setTimeout(() => V && fn(), 350); };
+let rolled = 0;
+$('ruler').addEventListener('wheel', ev => { ev.preventDefault(); ev.stopPropagation(); rolled += (Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY)/PX*.5; if (Math.abs(rolled) >= .1) { const d = Math.trunc(rolled*10)/10; rolled -= d; setTurn(V.e[turn] + d); soon(endTurn); } }, {passive:false});
+function sync(){ if (!V) return; V.e = full(cur()); if (V.part >= V.e.parts.length) V.part = -1; rings(); targets(); fetchCuts(); pre = null; V.view = null; ratios(); dial(); $('paste').disabled = !S.look; }
+
+/* ---- crop ---- */
+for (const [k, name] of RATIOS) { const b = document.createElement('button'); b.textContent = name; b.dataset.k = k; $('ratios').append(b); b.onclick = () => shape(() => { V.e.ratio = k; V.e.auto = k === 'orig'; if (k !== 'free') V.e.c = biggest(cur(), V.e); }); }
+function ratios(){ for (const b of $('ratios').children) { b.classList.toggle('on', b.dataset.k === V.e.ratio); } $('flip').disabled = V.e.ratio === 'free' || V.e.ratio === '1'; }
+function shape(fn){ hold_(); V.view = null; fn(); change(); done_(); ratios(); dial(); }
+$('flip').onclick = () => shape(() => { V.e.port = !V.e.port; V.e.auto = false; V.e.c = biggest(cur(), V.e); const [W, H] = frame(cur(), V.e); if (V.e.ratio === 'orig' && V.e.port === H > W) V.e.auto = true, V.e.c = biggest(cur(), V.e); });
+function turnTilt(e, d){   // the same tilt seen after a quarter turn: turn the 3D rotation itself, then read the three angles back
+  if (!e.tv && !e.th) return;
+  const r = Math.PI/180, k = Math.cos(e.ang*r), s = Math.sin(e.ang*r), cv = Math.cos(e.tv*r), sv = Math.sin(e.tv*r), ch = Math.cos(e.th*r), sh = Math.sin(e.th*r);
+  const A = [k*ch - s*sh*sv, s*ch + k*sh*sv, -sh*cv], B = [-s*cv, k*cv, sv], q = v => d > 0 ? [-v[1], v[0], v[2]] : [v[1], -v[0], v[2]];   // where the photo's x and y axes point
+  const X = q(d > 0 ? B.map(v => -v) : B), Y = q(d > 0 ? A : A.map(v => -v));
+  e.tv = clamp(Math.asin(clamp(Y[2], -1, 1))/r, -30, 30); e.th = clamp(Math.atan2(-X[2], ch*cv)/r, -30, 30); e.ang = clamp(Math.atan2(-Y[0], Y[1])/r, -45, 45);
+}
+/* Quarter turns and mirroring act on what you see, so the tilts and the crop turn with the photo. */
+function quarter(d){ const e = V.e, c = e.c; e.rot = (e.rot + (d > 0 ? 1 : 3)) % 4; e.port = !e.port; turnTilt(e, d); e.c = {x:-d*c.y || 0, y:d*c.x || 0, w:c.h, h:c.w}; e.c = e.auto ? biggest(cur(), e) : fit(e.c, cur(), e); }
+$('rotl').onclick = () => shape(() => quarter(-1)); $('rotr').onclick = () => shape(() => quarter(1));
+$('mirror').onclick = () => shape(() => { const e = V.e; e.flip = !e.flip; e.rot = (4 - e.rot) % 4; e.ang = -e.ang || 0; e.th = -e.th || 0; e.c = {...e.c, x:-e.c.x || 0}; });
+$('uncrop').onclick = () => shape(() => { const b = blank(cur()); for (const k of ['rot','flip','ang','tv','th','ratio','port','auto','c']) V.e[k] = b[k]; });
+function cropUI(){ stage.classList.toggle('crop', V.crop); $('box').hidden = !V.crop; $('croptools').hidden = !V.crop; $('dial').hidden = !V.crop; $('foot').classList.toggle('turning', V.crop); $('cropbtn').textContent = V.crop ? 'Done' : 'Crop or rotate'; $('cropbtn').classList.toggle('on', V.crop); if (V) { $('goprev').hidden = V.crop || V.i === 0; $('gonext').hidden = V.crop || V.i === V.list.length - 1; } }
+function cropMode(on){ if (!V.drawn) return; if (on && V.eye) eyeMode(false); if (on && V.pick) pickMode(false); V.crop = on; V.view = null; V.z = 1; V.px = V.py = 0; zoomCSS(); cropUI(); if (on) dial(); paint(); if (!on) later(); }
+$('cropbtn').onclick = () => cropMode(!V.crop);
+const CUR = {'-1-1':'nwse', '11':'nwse', '1-1':'nesw', '-11':'nesw', '0-1':'ns', '01':'ns', '-10':'ew', '10':'ew'};
+for (const hy of [-1, 0, 1]) for (const hx of [-1, 0, 1]) if (hx || hy) {
+  const b = document.createElement('b'); b.style.cssText = `left:${50 + hx*50}%;top:${50 + hy*50}%;cursor:${CUR['' + hx + hy]}-resize`; b.dataset.h = hx + ',' + hy; $('box').append(b);
+}
+function cropDrag(ev){
+  if (!V.crop || ev.button || ev.target.closest('button')) return;
+  ev.stopPropagation(); ev.preventDefault(); const el = ev.currentTarget; el.setPointerCapture(ev.pointerId); hold_();
+  V.view = frameView(V.e.c);
+  const p = cur(), c0 = clone(V.e.c), s = stage.clientWidth/V.view.w, h = ev.target.dataset.h?.split(',').map(Number), r = ratioOf(p, V.e), min = Math.min(240, p.w/4, p.h/4);
+  const x0 = ev.clientX, y0 = ev.clientY, E = edges(p, V.e), ok = c => room(E, c) >= 1 - 1e-5;
+  el.onpointermove = m => {
+    const dx = (m.clientX - x0)/s, dy = (m.clientY - y0)/s; V.e.auto = false;
+    if (!h) { V.e.c = fit({...c0, x:c0.x - dx, y:c0.y - dy}, p, V.e); V.view = null; }
+    else {
+      const [hx, hy] = h, from = (w, hh) => ({w, h:hh, x:c0.x + hx*(w - c0.w)/2, y:c0.y + hy*(hh - c0.h)/2});
+      const reach = (a, b) => { if (ok(from(...b))) return b; let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const t = (lo + hi)/2; ok(from(a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t)) ? lo = t : hi = t; } return [a[0] + (b[0]-a[0])*lo, a[1] + (b[1]-a[1])*lo]; };
+      let w = c0.w + hx*dx, hh = c0.h + hy*dy, to;
+      if (r) { w = hx && hy ? Math.max(w, hh*r) : hx ? w : hh*r; w = Math.max(w, min, min*r); to = reach([c0.w, c0.h], [w, w/r]); }
+      else { to = reach([c0.w, c0.h], [Math.max(min, w), c0.h]); to = reach(to, [to[0], Math.max(min, hh)]); }
+      V.e.c = from(...to);
+    }
+    change();
+  };
+  el.onpointerup = el.onpointercancel = () => { el.onpointermove = el.onpointerup = el.onpointercancel = null; done_(); if (h) reframe(); else { V.view = null; paint(); } };
+}
+$('box').onpointerdown = cropDrag;
+function cropZoom(f){   // pinch or scroll: the photo grows behind the frame
+  hold_(); const p = cur(), c = V.e.c, top = largest(p, V.e, c.w/c.h).w/c.w, low = Math.min(1, Math.min(240, p.w/4)/Math.min(c.w, c.h));
+  V.e.auto = false; V.e.c = fit(scaled(c, clamp(f, low, top)), p, V.e); V.view = null; change(); soon(done_);
+}
+
+/* ---- rescue: relight people who came out nearly black ---- */
+const rescuing = new Set();
+function rescueUI(msg){
+  const p = cur(), busy = rescuing.has(p); $('rescue').disabled = busy; $('rescue').textContent = busy ? 'Working…' : p.rescued ? 'Undo rescue' : 'Rescue dark photo';
+  $('rescuehelp').textContent = msg || (busy ? 'Relighting the people. This takes about 20 seconds, and you can look at other photos meanwhile.' : ''); $('rescuehelp').hidden = !$('rescuehelp').textContent;
+}
+const WHYNOT = {'flash fired':"The flash fired on this one, so the people are probably lit how they really look. If it's still too dark, use Pick a subject and Brightness.", 'no people found':"Couldn't find anyone facing the camera in this one.", 'not dark':"The people in this one aren't dark enough to need it. Try Pick a subject and Brightness."};
+$('rescue').onclick = async () => {
+  const p = cur(), on = !p.rescued, here = () => V && cur() === p; if (rescuing.has(p)) return; if (V.eye) eyeMode(false); if (V.pick) pickMode(false); if (V.crop) cropMode(false);
+  rescuing.add(p); rescueUI(); let msg = '';
+  try {
+    while (outbox.length || rendering === p) await wait(60);
+    const r = await post('/api/rescue', {set:p.set, id:p.id, on});
+    if (r.why) msg = WHYNOT[r.why] || r.why;
+    else {
+      const was = clone(p.edit); p.sv = r.sv; p.rescued = r.rescued;
+      let e = full(p); if (on) { p.unrescued = was; for (const [k] of COLOR) e[k] = 0; e.parts = []; } else if (p.unrescued !== undefined) { e = p.unrescued ? Object.assign(blank(p), clone(p.unrescued)) : blank(p); delete p.unrescued; }   // old slider settings were for the dark version
+      S.undo = S.undo.filter(u => !u.was.some(([id]) => id === p.id && u.type === 'edit'));
+      setEdit(p, e); if (here()) show(); save(p);
+      if (on) msg = (r.raw === false ? "Done, but from the JPG only. Plug in the camera card or the 4TB drive, press Undo rescue, and try again for a much cleaner result. " : 'Done. ') + 'Use the sliders from here if you want more or less light.';
+    }
+  } catch (e) { msg = e.message === 'no such command' ? 'Close and reopen Photo Editor first, then this will work.' : "Couldn't rescue this one: " + e.message; }
+  rescuing.delete(p); if (here()) rescueUI(msg); else if (msg) toast(`${short(p)}: ${msg}`);
+};
+
+/* ---- one subject at a time ---- */
+const vals = () => V.part < 0 ? V.e : V.e.parts[V.part].v;   // which set of sliders is in use
+function targets(){
+  const box = $('targets'); box.innerHTML = '';
+  const add = (name, on, fn, i) => { const b = document.createElement('button'); b.textContent = name; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.onclick = fn; if (i >= 0) { b.onpointerenter = () => { if (!V.pick) { V.show = i; repaint(); } }; b.onpointerleave = () => { if (!V.pick) { V.show = -1; repaint(); } }; } box.append(b); };
+  add('Whole photo', V.part < 0, () => { if (V.pick) pickMode(false); V.part = -1; targets(); });
+  V.e.parts.forEach((q, i) => add((q.inv ? 'All but subject ' : 'Subject ') + (i + 1), V.part === i, () => { if (V.pick) pickMode(false); V.part = i; targets(); }, i));
+  if (store.can.subject && V.e.parts.length < MAXPARTS) add(V.pick && V.part < 0 ? 'Click someone…' : 'Pick a subject', false, () => { V.part = -1; pickMode(true); });
+  $('parttools').hidden = V.part < 0; $('partinv').classList.toggle('on', V.part >= 0 && V.e.parts[V.part].inv); $('partmore').textContent = V.pick ? 'Done picking' : 'Add or remove people'; $('partmore').classList.toggle('on', V.pick);
+  const v = vals(); for (const [k] of COLOR) inputs[k](v[k]);
+}
+function fetchCuts(){ const p = cur(), tok = V.tok; for (const q of V.e.parts) for (const a of q.at) { const c = cutout(p, a); if (!c.img) c.wait.then(() => V && V.tok === tok && repaint()).catch(() => V && V.tok === tok && toast("Couldn't load a subject in this photo")); } }
+const PICK = 'Click a person to adjust only them. Click more people to add them, or click someone again to take them out. Then move any slider.';
+function pickUI(msg){ const on = !!V?.pick; stage.classList.toggle('choosing', on); $('pickhelp').hidden = !on; if (msg) $('pickhelp').textContent = msg; }
+function pickMode(on){ if (!V.drawn || V.anim) return; if (on && V.crop) cropMode(false); if (on && V.eye) eyeMode(false); V.pick = on; V.show = on ? V.part : -1; pickUI(PICK); targets(); repaint(); }
+function covers(img, x, y){ scratch.canvas.width = scratch.canvas.height = 1; scratch.drawImage(img, -Math.round(x*img.width), -Math.round(y*img.height)); return scratch.getImageData(0, 0, 1, 1).data[0] > 120; }
+async function pickClick(ev){
+  const p = cur(), me = V, tok = V.tok, k = V.css*V.z, [sx, sy] = rel(ev), [x, y] = toPhoto(p, V.e, (sx - V.px)/k + V.e.c.x, (sy - V.py)/k + V.e.c.y), at = [+(x/p.w).toFixed(4), +(y/p.h).toFixed(4)];
+  if (at.some(v => v < 0 || v > 1) || V.busy) return;
+  const q = V.e.parts[V.part], n = q ? q.at.findIndex(a => { const i = cutout(p, a).img; return i && covers(i, ...at); }) : -1;
+  if (n >= 0 && q.at.length === 1) return toast('Use Delete to remove this selection');
+  if (n < 0) {
+    V.busy = true; pickUI('Cutting them out…');
+    try { await cutout(p, at).wait; }
+    catch (e) { if (V === me && V.tok === tok) { pickUI(PICK); toast(e.message === 'nothing there' ? "Couldn't find anyone right there. Try the middle of their chest." : e.message === 'no such page' ? 'Close and reopen Photo Editor first, then this will work.' : "Couldn't cut that out: " + e.message); } return; }
+    finally { me.busy = false; }
+    if (V !== me || V.tok !== tok || !V.pick) return;
+  }
+  hold_();
+  if (!q) { const v = {}; for (const [k] of COLOR) v[k] = 0; V.e.parts.push({at:[at], inv:false, v}); V.part = V.e.parts.length - 1; }
+  else n >= 0 ? q.at.splice(n, 1) : q.at.push(at);
+  V.show = V.part; pickUI(PICK); change(); done_(); targets();
+}
+$('partmore').onclick = () => pickMode(!V.pick);
+$('partinv').onclick = () => { hold_(); const q = V.e.parts[V.part]; q.inv = !q.inv; change(); done_(); targets(); };
+$('partdel').onclick = () => { if (V.pick) pickMode(false); hold_(); V.e.parts.splice(V.part, 1); V.part = V.show = -1; change(); done_(); targets(); };
+
+/* ---- red eye ---- */
+function eyeUI(msg){
+  const on = !!V?.eye; stage.classList.toggle('eye', on); $('eyebtn').textContent = on ? 'Done' : 'Fix red eye'; $('eyebtn').classList.toggle('on', on);
+  $('eyehelp').hidden = !on; if (msg) $('eyehelp').textContent = msg; rings();
+}
+function rings(){
+  const box = $('rings'); box.innerHTML = ''; if (!V?.eye || !V.drawn || V.before || V.anim) return;
+  const p = cur(), k = V.css*V.z;
+  for (const q of V.e.eyes) {
+    const [x, y] = toFrame(p, V.e, q.x, q.y), i = document.createElement('i'), d = Math.max(q.r*k*2.6, 18);
+    i.style.cssText = `width:${d}px;height:${d}px;left:${stage.clientWidth/2 + V.px + (x - V.e.c.x)*k}px;top:${stage.clientHeight/2 + V.py + (y - V.e.c.y)*k}px`; box.append(i);
+  }
+}
+const HELP = 'Click an eye that is still red. Click a circle to undo that one. Scroll to zoom in.';
+async function eyeMode(on){
+  if (!V.drawn || V.anim) return; if (on && V.crop) cropMode(false); if (on && V.pick) pickMode(false);
+  V.eye = on; eyeUI(on ? 'Looking for red eyes…' : ''); if (!on) return later();
+  const p = cur(), tok = V.tok, here = () => V && V.tok === tok && V.eye;
+  try {
+    const [img, eyes] = await Promise.all([sharp(), V.e.eyes.length ? [] : eyesIn(p)]); if (!here()) return;
+    if (V.e.eyes.length) return eyeUI(HELP);
+    const found = eyes ? redIn(img, p, eyes) : [];
+    if (found.length) { hold_(); V.e.eyes = found; change(); done_(); paint(); }
+    eyeUI(found.length ? `Fixed ${found.length} red ${found.length === 1 ? 'eye' : 'eyes'}. ${HELP}` : eyes ? `No obvious red eyes found. ${HELP}` : `${HELP}${store.can.eyes ? ' Finding them for you did not work this time.' : ''}`);
+  } catch { if (here()) eyeUI("Couldn't look at this photo. Press Done and try again."); }
+}
+function eyeClick(ev){
+  if (!V.raw) return; const p = cur(), k = V.css*V.z, [sx, sy] = rel(ev);
+  const [x, y] = toPhoto(p, V.e, (sx - V.px)/k + V.e.c.x, (sy - V.py)/k + V.e.c.y); if (x < 0 || y < 0 || x > p.w || y > p.h) return;
+  const on = V.e.eyes.findIndex(q => Math.hypot(q.x - x, q.y - y) < Math.max(q.r*1.3, 9/k));
+  if (on < 0 && V.e.eyes.length >= MAXEYES) return toast(`That's the most one photo can hold (${MAXEYES})`);
+  const f = on < 0 && pupil(V.raw, p, x, y, clamp(16/k, 12, 90), false);
+  if (on < 0 && !f) return toast('No red there. Zoom in and click the middle of the pupil.');
+  hold_(); on < 0 ? V.e.eyes.push(f) : V.e.eyes.splice(on, 1); change(); done_(); paint();
+}
+$('eyebtn').onclick = () => eyeMode(!V.eye);
+$('seleyes').onclick = async () => {
+  const list = selected(), was = [], b = $('seleyes'); let eyesN = 0, bad = 0; b.disabled = true;
+  for (const [i, p] of list.entries()) {
+    b.textContent = `Checking ${i + 1} of ${list.length}`;
+    try {
+      if (p.edit?.eyes?.length) continue;
+      const eyes = await eyesIn(p); if (!eyes) { toast("Couldn't look for eyes. Close and reopen Photo Editor, then try again."); bad = -1; break; }
+      if (!eyes.length) continue;
+      const img = await decodeFull(p), found = redIn(img, p, eyes); img.close();
+      if (found.length && !p.edit?.eyes?.length) { was.push([p.id, clone(p.edit)]); eyesN += found.length; const e = full(p); e.eyes = found; setEdit(p, e); if (V && cur() === p) { sync(); paint(); later(); } else save(p); retile(p); }
+    } catch { bad++; }
+  }
+  if (was.length) S.undo.push({type:'edit', was: was.filter(([id]) => S.by.has(id))});
+  b.disabled = false; b.textContent = 'Fix red eye';
+  if (bad >= 0) toast((was.length ? `Fixed ${eyesN} red ${eyesN === 1 ? 'eye' : 'eyes'} in ${was.length} ${was.length === 1 ? 'photo' : 'photos'}` : 'No red eyes found') + (bad ? `, ${bad} couldn't be checked` : ''));
+};
+
+/* ---- copy, paste, reset, before ---- */
+$('copy').onclick = () => { S.look = {}; for (const [k] of COLOR) S.look[k] = vals()[k]; $('paste').disabled = false; toast('Colors copied. Paste on any photo, or select several in All photos.'); };
+function pasteTo(list){
+  S.undo.push({type:'edit', was:list.map(p => [p.id, clone(p.edit)])});
+  for (const p of list) { setEdit(p, Object.assign(full(p), S.look)); if (!V || cur() !== p) save(p); retile(p); }
+  if (list.length > 1) toast(`Colors pasted on ${list.length} photos`);
+}
+$('paste').onclick = () => { if (!S.look) return; if (V.part >= 0) { hold_(); Object.assign(vals(), S.look); change(); done_(); targets(); return; } pasteTo([cur()]); sync(); paint(); later(); };
+$('reset').onclick = () => { if (V.part >= 0) { hold_(); for (const [k] of COLOR) vals()[k] = 0; change(); done_(); targets(); return; } hold_(); V.e = blank(cur()); change(); done_(); sync(); paint(); };
+const before = on => { if (V && V.drawn && !!V.before !== on) { V.before = on; $('before').hidden = !on; paint(); rings(); } };
+$('hold').onpointerdown = ev => { ev.target.setPointerCapture(ev.pointerId); before(true); };
+$('hold').onpointerup = $('hold').onpointercancel = () => before(false);
+
+/* ---- swipe, zoom ---- */
+function zoomCSS(){ const t = V.z === 1 ? '' : `translate(${V.px}px,${V.py}px) scale(${V.z})`; cv.style.transform = t; midImg.style.transform = t; rings(); }
+async function zoom(z, cx = 0, cy = 0){
+  if (V.crop || !V.drawn) return;
+  const top = Math.max(2, 1/(V.css*devicePixelRatio)*1.5); z = clamp(z, 1, top);
+  V.px = cx - (cx - V.px)*z/V.z; V.py = cy - (cy - V.py)*z/V.z; V.z = z; pan(0, 0);
+  if (z > 1) sharp().catch(() => {});
+}
+function sharp(){   // swap in the real full-size photo so focus and pupils can be judged
+  const p = cur(), tok = V.tok, me = V;
+  return V.loading ??= decodeFull(p).then(b => {
+    if (V !== me || V.tok !== tok) { b.close(); throw new Error('moved on'); }
+    V.raw = b; P.load(b); V.full = true; paint(); return b;
+  }).catch(e => { if (V === me && V.tok === tok) V.loading = null; throw e; });
+}
+function pan(dx, dy){
+  const mx = Math.max(0, (cv.clientWidth*V.z - stage.clientWidth)/2 + 40), my = Math.max(0, (cv.clientHeight*V.z - stage.clientHeight)/2 + 40);
+  V.px = V.z === 1 ? 0 : clamp(V.px + dx, -mx, mx); V.py = V.z === 1 ? 0 : clamp(V.py + dy, -my, my); zoomCSS();
+}
+const rel = ev => { const r = stage.getBoundingClientRect(); return [ev.clientX - r.left - r.width/2, ev.clientY - r.top - r.height/2]; };
+stage.ondblclick = ev => { if (V.crop || V.eye || V.pick || ev.target.closest('button')) return; V.z > 1 ? zoom(1) : zoom(1/(V.css*devicePixelRatio), ...rel(ev)); };
+stage.onpointerdown = ev => {
+  if (V.crop) return cropDrag(ev);
+  if (V.anim || ev.button || ev.target.closest('button')) return;
+  stage.setPointerCapture(ev.pointerId); let x = ev.clientX, y = ev.clientY, moved = 0, axis = null, dx = 0, dy = 0, t0 = performance.now();
+  stage.onpointermove = m => {
+    moved = Math.max(moved, Math.hypot(m.clientX - ev.clientX, m.clientY - ev.clientY));
+    if (V.z > 1) { if (!(V.eye || V.pick) || moved > 4) { pan(m.clientX - x, m.clientY - y); x = m.clientX; y = m.clientY; } return; }
+    if (V.eye || V.pick) return;
+    dx = m.clientX - x; dy = m.clientY - y;
+    if (!axis) { if (Math.hypot(dx, dy) < 8) return; axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; }
+    track.style.transition = 'none';
+    if (axis === 'x') { if ((dx > 0 && V.i === 0) || (dx < 0 && V.i === V.list.length - 1)) dx *= .25; track.style.transform = `translateX(${dx}px)`; }
+    else { track.style.transform = `translateY(${dy*.6}px)`; const s = $('stamp'); clearTimeout(stampT); s.className = dy < 0 ? 'keep' : 'no'; s.textContent = NAMES[dy < 0 ? 'keep' : 'no']; s.style.transition = 'none'; s.style.opacity = clamp(Math.abs(dy)/90, 0, 1); }
+  };
+  stage.onpointerup = stage.onpointercancel = e => {
+    stage.onpointermove = stage.onpointerup = stage.onpointercancel = null; if ((V?.eye || V?.pick) && moved <= 4 && e.type === 'pointerup') return V.eye ? eyeClick(e) : pickClick(e); if (!V || V.z > 1 || !axis) return;
+    const quick = performance.now() - t0 < 260, ok = e.type === 'pointerup';
+    if (ok && axis === 'x' && Math.abs(dx) > (quick ? 40 : 110)) go(V.i - Math.sign(dx));
+    else if (ok && axis === 'y' && Math.abs(dy) > 90) { const r = dy < 0 ? 'keep' : 'no'; track.style.transform = ''; if (cur().rating === r) { settle(); if (V.i < V.list.length - 1) go(V.i + 1); } else judge(r); }
+    else settle();
+  };
+};
+let acc = 0, locked = false, lastAbs = 0, lockAt = 0, wheelT;
+stage.addEventListener('wheel', ev => {
+  ev.preventDefault(); if (V.crop) return cropZoom(Math.exp(clamp(ev.deltaY, -60, 60)*(ev.ctrlKey ? .01 : .0012)));
+  if (ev.ctrlKey) return void zoom(V.z*Math.exp(-ev.deltaY*.012), ...rel(ev));
+  if ((V.eye || V.pick) && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) return void zoom(V.z*Math.exp(-ev.deltaY*.004), ...rel(ev));
+  if (V.z > 1) return pan(-ev.deltaX, -ev.deltaY);
+  if (V.eye || V.pick) return;
+  const a = Math.abs(ev.deltaX), now = performance.now();
+  clearTimeout(wheelT); wheelT = setTimeout(() => { locked = false; acc = 0; lastAbs = 0; if (V && !V.anim) settle(); }, 130);
+  if (locked && now - lockAt > 260 && a > lastAbs*1.7 + 8) { locked = false; acc = 0; }   // a fresh swipe, not the old one coasting
+  lastAbs = a; if (locked || V.anim || a < Math.abs(ev.deltaY)) return;
+  acc += ev.deltaX; track.style.transition = 'none'; track.style.transform = `translateX(${-clamp(acc, -90, 90)*.8}px)`;
+  if (Math.abs(acc) > 80) { const n = V.i + Math.sign(acc); locked = true; lockAt = now; acc = 0; n < 0 || n >= V.list.length ? settle() : go(n); }
+}, {passive:false});
+
+let pinch = 1;   // Safari reports trackpad pinches as gestures
+stage.addEventListener('gesturestart', ev => { ev.preventDefault(); pinch = V.crop ? 1 : V.z; });
+stage.addEventListener('gesturechange', ev => { ev.preventDefault(); if (V.crop) { cropZoom(pinch/ev.scale); pinch = ev.scale; } else zoom(pinch*ev.scale, ...rel(ev)); });
+
+/* ---- keys ---- */
+addEventListener('keydown', ev => {
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); return undo(); }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key, range = ev.target.type === 'range' || ev.target.tagName === 'SELECT';
+  if (!V) { if (k === 'Escape' && S.sel.size) { S.sel.clear(); selection(); } return; }
+  if (range && k.startsWith('Arrow')) return;
+  if (V.crop && (k === 'ArrowLeft' || k === 'ArrowRight')) { ev.preventDefault(); setTurn(V.e[turn] + (k === 'ArrowLeft' ? -.5 : .5)); return soon(endTurn); }
+  if (V.crop) { if (k === 'Enter' || k === 'Escape' || k === 'c') { ev.preventDefault(); cropMode(false); } return; }
+  if (V.pick && (k === 'Enter' || k === 'Escape')) { ev.preventDefault(); return pickMode(false); }
+  if (V.eye && (k === 'Enter' || k === 'Escape')) { ev.preventDefault(); return eyeMode(false); }
+  const f = {ArrowLeft:() => go(V.i - 1), ArrowRight:() => go(V.i + 1), ArrowUp:() => judge('keep'), ArrowDown:() => judge('no'), m:() => judge('maybe'),
+    c:() => cropMode(true), r:() => eyeMode(!V.eye), b:() => before(true), z:() => V.z > 1 ? zoom(1) : zoom(1/(V.css*devicePixelRatio)), Escape:() => V.z > 1 ? zoom(1) : exit()}[k];
+  if (f && !(ev.repeat && !/Arrow(Left|Right)/.test(k))) { ev.preventDefault(); f(); }
+});
+addEventListener('keyup', ev => { if (ev.key.toLowerCase() === 'b') before(false); });
+addEventListener('blur', () => before(false));
+new ResizeObserver(() => { if (V && !V.anim) { place(midImg, aspect(cur())); sides(); cropUI(); paint(); pan(0, 0); } }).observe(stage);
+
+/* ---- opening: the helper if this page came from it, otherwise a folder you pick ---- */
+function offline(e){ $('grid').innerHTML = ''; const p = document.createElement('p'); p.className = 'empty'; p.textContent = e instanceof TypeError ? 'The photo editor isn\'t running. Double-click "Open Photo Editor" again, then reload this page.' : "Couldn't open this folder: " + e.message; $('grid').append(p); }
+const memo = (mode, fn) => new Promise((ok, no) => { const r = indexedDB.open('photo-editor', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onerror = () => no(r.error); r.onsuccess = () => { const t = r.result.transaction('kv', mode), q = fn(t.objectStore('kv')); t.oncomplete = () => { r.result.close(); ok(q.result); }; t.onerror = () => no(t.error); }; });
+const settled = () => !outbox.length && !rendering && !S.photos.some(p => dirty(p) && !p.failed);
+async function openDisk(disk){
+  $('starterr').textContent = ''; $('startnote').textContent = 'Opening…';
+  try {
+    const s = new FolderStore(disk); await s.open();
+    while (!settled()) await wait(80);   // finish saving the folder that was open before
+    S.photos = []; S.filter = 'all'; cuts.clear(); ready.clear(); problem = ''; store = s; await open_(); $('start').hidden = true; return true;
+  } catch (e) { $('starterr').textContent = e.message; $('start').hidden = false; return false; }
+  finally { note(); }
+}
+const canSave = 'showDirectoryPicker' in window;
+function note(){ $('startnote').textContent = canSave ? 'Edits save into the folder. The untouched originals are kept in a folder called "' + KEEPSAFE + '".' : "This browser can't save into your folders, so you'll download the finished photos at the end. In Chrome, Edge or Arc they save straight into the folder."; }
+async function start(){
+  $('start').hidden = false; $('openreal').hidden = !canSave; $('opencopy').hidden = canSave; $('openlast').hidden = true; $('version').textContent = 'Version ' + VERSION; note();
+  if (!canSave) return;
+  const last = await memo('readonly', s => s.get('last')).catch(() => null); if (!last) return;
+  $('openlast').textContent = `Open "${last.name}" again`; $('openlast').hidden = false;
+  $('openlast').onclick = async () => { try { if (await last.requestPermission({mode:'readwrite'}) === 'granted') await openDisk(new FolderDisk(last)); } catch (e) { $('starterr').textContent = "Couldn't open it: " + e.message; } };
+}
+$('openreal').onclick = async () => {
+  let h; try { h = await showDirectoryPicker({id:'photos', mode:'readwrite'}); } catch (e) { if (e.name !== 'AbortError') $('starterr').textContent = "Couldn't open a folder: " + e.message; return; }
+  if (await openDisk(new FolderDisk(h))) memo('readwrite', s => s.put(h, 'last')).catch(() => {});
+};
+$('opencopy').onclick = () => $('infolder').click(); $('openfiles').onclick = () => $('infiles').click();
+$('infolder').onchange = $('infiles').onchange = ev => {
+  const list = [...ev.target.files]; ev.target.value = ''; if (!list.length) return; const deep = list[0].webkitRelativePath;
+  openDisk(new MemoryDisk(deep ? deep.split('/')[0] : 'Photos', list.map(f => [deep ? f.webkitRelativePath.split('/').slice(1).join('/') : f.name, f])));
+};
+$('another').onclick = () => { if (store.kind === 'memory' && store.undelivered && !confirm("You haven't downloaded these photos yet. Open another folder anyway?")) return; start(); };
+$('download').onclick = async () => {
+  const b = $('download'); b.disabled = true;
+  try {
+    b.textContent = 'Finishing edits…'; while (!settled()) await wait(80);
+    const list = await store.delivery(S.set); if (!list.length) throw new Error('every photo is marked Don\'t keep');
+    const z = await zip(list, n => b.textContent = `Packing ${n} of ${list.length}`), a = document.createElement('a'); a.href = URL.createObjectURL(z); a.download = `${store.disk.name} - ${list.length} photos.zip`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    store.undelivered = false; status(); toast(`Downloading ${list.length} ${list.length === 1 ? 'photo' : 'photos'}`);
+  } catch (e) { toast("Couldn't download: " + e.message); }
+  b.textContent = 'Download'; b.disabled = false;
+};
+try { if (localStorage.th) { $('size').value = localStorage.th; $('grid').style.setProperty('--th', localStorage.th + 'px'); } } catch {}
+(async () => {
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+    const d = await fetch('/api/ping').then(r => r.ok ? r.json() : null).catch(() => null);
+    if (d?.app === 'micro-photo-editor') { if (d.can) Helper.can = Object.fromEntries(d.can.map(k => [k, true])); return open_().catch(offline); }
+  }
+  store = new FolderStore(new MemoryDisk('', [])); start();
+})();
+</script>
+</body>
+</html>
