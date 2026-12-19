@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 (2026-12-19)
+
+- Opens from a link: https://papersoup1.github.io/photo-editor/
+
 ## 1.0.1 (2026-12-19)
 
 - Double-clicking the launcher twice in a row can't open the same folder twice anymore.

@@ -1,13 +1,14 @@
 # Photo Editor
 
-**Version 1.0.1** · [What's new](CHANGELOG.md)
+**Version 1.0.2** · [What's new](CHANGELOG.md)
 
 Look through a folder of photos, keep the good ones, and fix the small stuff: crop, straighten, color, red eye. It's one
 HTML file with nothing to install. Your photos never leave your computer.
 
 ## Open it
 
-Download `index.html`, double-click it, and pick a folder of JPGs (folders inside it count too).
+**[Open Photo Editor](https://papersoup1.github.io/photo-editor/)** and pick a folder of JPGs (folders inside it count too). To use it without internet, download
+`index.html` and double-click it.
 
 | Browser | What happens to your edits |
 |---|---|
