@@ -3,6 +3,7 @@
   const mode = new URLSearchParams(location.search).get('mode'), res = [], errs = [];
   addEventListener('error', e => errs.push(e.message)); addEventListener('unhandledrejection', e => errs.push(String(e.reason)));
   document.addEventListener('securitypolicyviolation', e => errs.push('blocked by the page\'s own rules: ' + e.blockedURI));
+  addEventListener('beforeinstallprompt', e => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);   // Chrome's own offer comes whenever it likes; the tests make theirs
   const ok = (name, good, info) => res.push({name, ok:!!good, info:good ? undefined : info});
   const until = async (f, what, ms = 45000) => { const t = Date.now(); while (!await f()) { if (Date.now() - t > ms) throw new Error('waited too long for: ' + what + ' | status: ' + $('status').textContent); await new Promise(r => setTimeout(r, 20)); } };
   const saved = () => until(() => settled() && !problem, 'saving');
@@ -67,6 +68,11 @@
     } else {
       await until(() => !$('start').hidden, 'the start screen'); ok('shows the start screen without the helper', S.photos.length === 0);
       ok('offers what this browser can do', $('openreal').hidden === !canSave && $('opencopy').hidden === canSave);
+      installer = null; installUI();
+      ok('offers the steps for keeping it as an app', !$('install').hidden && !$('install').querySelector('details').hidden && $('installnow').hidden && !$('inchrome').hidden && [...$('install').querySelectorAll('li')].every(x => x.textContent.trim()) && (canSave ? /Dock|taskbar/ : /Chrome/).test($('installwhy').textContent), $('install').innerText);
+      let asked = 0; const offer = new Event('beforeinstallprompt', {cancelable:true}); offer.prompt = async () => { asked++; }; dispatchEvent(offer);
+      ok('shows the install button when the browser offers it', offer.defaultPrevented && !$('installnow').hidden && $('inchrome').hidden); $('installnow').click(); await wait(20); dispatchEvent(new Event('appinstalled'));
+      ok('which asks once, then says what is next', asked === 1 && $('installnow').hidden && $('installed').textContent.startsWith('Installed.'), [asked, $('installed').textContent]);
       const files = await fixtures('plain');
       if (mode === 'folder') {
         const top = await navigator.storage.getDirectory(); await top.removeEntry('Event', {recursive:true}).catch(() => {}); const dir = await top.getDirectoryHandle('Event', {create:true});

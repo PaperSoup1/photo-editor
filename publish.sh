@@ -13,7 +13,7 @@ V=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' server.py)
 grep -q "VERSION = '$V'" index.html || { echo "index.html and server.py have different version numbers."; exit 1; }
 grep -q "^## $V " CHANGELOG.md && grep -q "Version $V" README.md || { echo "Add version $V to CHANGELOG.md and README.md first."; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "There are changes that aren't committed yet."; exit 1; }
-if git ls-files | grep -iE '\.(jpe?g|png|heic|cr[23]|nef|arw|dng|raf|zip)$|editor-state\.json'; then echo "Those look like photos. Nothing was uploaded."; exit 1; fi
+if git ls-files | grep -vE '^icons/icon-(full-)?[0-9]+\.png$' | grep -iE '\.(jpe?g|png|heic|cr[23]|nef|arw|dng|raf|zip)$|editor-state\.json'; then echo "Those look like photos. Nothing was uploaded."; exit 1; fi
 if [ "$(git tag -l "v$V")" ] && [ "$(git rev-list -n1 "v$V")" != "$(git rev-parse HEAD)" ]; then echo "Version $V is already out. Give this one a new number."; exit 1; fi
 
 "$PY" tests/run.py

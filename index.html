@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="Look through a folder of photos, keep the good ones, and make quick fixes. Your photos never leave your computer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cdefs%3E%3ClinearGradient id='s' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23e98a4b'/%3E%3Cstop offset='1' stop-color='%23f6c98a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='100' y='100' width='824' height='824' rx='186' fill='%23262626'/%3E%3Cg transform='translate(512 512) scale(0.9) translate(-512 -512)'%3E%3Cg transform='rotate(-11 512 560)'%3E%3Crect x='268' y='262' width='470' height='500' rx='34' fill='%238d8d8d'/%3E%3C/g%3E%3Cg transform='rotate(7 512 560)'%3E%3Crect x='286' y='252' width='470' height='520' rx='34' fill='%23f4f4f4'/%3E%3CclipPath id='p'%3E%3Crect x='320' y='286' width='402' height='366' rx='14'/%3E%3C/clipPath%3E%3Cg clip-path='url(%23p)'%3E%3Crect x='320' y='286' width='402' height='366' fill='url(%23s)'/%3E%3Ccircle cx='606' cy='402' r='50' fill='%23fff3d6'/%3E%3Cpath d='M300 600 L436 440 L540 560 L604 500 L740 640 V700 H300 Z' fill='%232f4a5c'/%3E%3C/g%3E%3C/g%3E%3Ccircle cx='724' cy='726' r='104' fill='%23262626'/%3E%3Ccircle cx='724' cy='726' r='84' fill='%2362cf86'/%3E%3Cpath d='M686 728 l27 28 l52 -56' fill='none' stroke='%2312301c' stroke-width='22' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E">
 <title>Photo Editor</title>
 <style>
 /* Plain greys on purpose: any tint in the interface would throw off how you judge the photo's color. */
@@ -29,6 +30,10 @@ button.plain:hover{color:var(--text)}
 
 #start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:24px;background:var(--bg)}
 #start>div{max-width:460px} #start h1{font-size:30px;margin:0 0 8px} #start p{margin:0 0 18px;font-size:16px} #start .help{font-size:14px;color:var(--dim);margin:18px 0 0} #start .row button{padding:10px 18px;font-size:16px}
+#install{margin-top:22px;border-top:1px solid var(--line);padding-top:16px} #install details{font-size:15px} #installnow{margin-bottom:12px}
+#install summary{cursor:pointer;list-style:none;border-radius:4px} #install summary::-webkit-details-marker{display:none}
+#install summary b{font-weight:600;text-decoration:underline;text-underline-offset:3px} #install summary b::after{content:'';display:inline-block;width:6px;height:6px;margin:0 2px 3px 8px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)} #install details[open] summary b::after{transform:rotate(225deg);margin-bottom:-1px}
+#install ol{margin:12px 0 0;padding-left:22px;line-height:1.5} #install li{margin:0 0 8px;color:#d5d5d5} #install li b{color:var(--text)} #install li button{padding:2px 10px;font-size:14px;margin-left:4px} #install code{font:inherit;color:var(--text);user-select:all}
 /* ---------- look-through grid ---------- */
 #home{height:100%;display:flex;flex-direction:column}
 #bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -137,6 +142,19 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
     <div class="row"><button id="openreal" class="on">Open a folder</button><button id="openlast" hidden></button><button id="opencopy" class="on">Choose a folder</button><button id="openfiles">Choose photos</button></div>
     <p id="startnote" class="help"></p>
     <p id="starterr" class="bad" role="alert"></p>
+    <div id="install" hidden>
+      <button id="installnow" hidden></button>
+      <details>
+        <summary><span id="installwhy"></span> <b>Learn how</b></summary>
+        <ol>
+          <li id="inchrome">Open <code id="address">papersoup1.github.io/photo-editor</code> in Chrome. <button id="copylink">Copy link</button></li>
+          <li>Click <b>⋮</b> at the top right of Chrome, then <b>Cast, save, and share</b>, then <b>Install page as app</b>.</li>
+          <li>Click <b>Install</b>. It opens in a window of its own.</li>
+          <li id="keepit"></li>
+        </ol>
+      </details>
+      <p id="installed" class="help" role="status" hidden></p>
+    </div>
     <input id="infolder" type="file" webkitdirectory multiple hidden><input id="infiles" type="file" accept=".jpg,.jpeg,image/jpeg" multiple hidden>
     <p id="version" class="help"></p>
   </div>
@@ -481,7 +499,7 @@ class Painter {
    - FolderStore in memory:        everywhere else. Nothing on disk changes; finished photos come as a download.
    FolderStore keeps the same files as server.py ("Editor Originals", "Not Keeping", editor-state.json),
    so a folder can be opened either way. */
-const VERSION = '1.0.2', MAIN = 'Final Picks', ALL = 'All photos', KEEPSAFE = 'Editor Originals', OUT = 'Not Keeping', STATE = KEEPSAFE + '/editor-state.json';
+const VERSION = '1.1.0', MAIN = 'Final Picks', ALL = 'All photos', KEEPSAFE = 'Editor Originals', OUT = 'Not Keeping', STATE = KEEPSAFE + '/editor-state.json';
 const isJpg = n => /\.jpe?g$/i.test(n) && !n.startsWith('.');
 const Helper = {
   kind:'helper', can:{eyes:true, subject:true, rescue:true},
@@ -1338,8 +1356,22 @@ async function openDisk(disk){
   finally { note(); }
 }
 const canSave = 'showDirectoryPicker' in window;
-function note(){ $('startnote').textContent = canSave ? 'Edits save into the folder. The untouched originals are kept in a folder called "' + KEEPSAFE + '".' : "This browser can't save into your folders, so you'll download the finished photos at the end. In Chrome, Edge or Arc they save straight into the folder."; }
+function note(){ $('startnote').textContent = canSave ? 'Edits save into the folder. The untouched originals are kept in a folder called "' + KEEPSAFE + '".' : "This browser can't save into your folders, so you'll download the finished photos at the end."; }
+/* ---- keeping the website as an app: one button where the browser offers it, otherwise the steps ---- */
+const MAC = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2, PHONE = /Android|iPhone|iPad/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && !MAC, BAR = MAC ? 'Dock' : 'taskbar';
+const KEEPIT = MAC ? 'Right-click its icon in the Dock, then <b>Options</b>, then <b>Keep in Dock</b>.' : 'Right-click its icon in the taskbar, then <b>Pin to taskbar</b>.';
+let installer = null;
+function installUI(){
+  const done = !$('installed').hidden; $('install').hidden = matchMedia('(display-mode: standalone)').matches || PHONE && !installer && !done;
+  $('installwhy').textContent = installer ? 'Or do it by hand.' : canSave ? `Want it in your ${BAR}?` : 'Works best in Chrome, where edits save right into your folder.'; $('keepit').innerHTML = KEEPIT;
+  $('installnow').hidden = !installer; $('installnow').textContent = PHONE ? 'Install as an app' : `Add it to your ${BAR}`; $('inchrome').hidden = !!installer; $('install').querySelector('details').hidden = done || PHONE;
+}
+addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installer = ev; installUI(); });
+addEventListener('appinstalled', () => { installer = null; $('installed').innerHTML = 'Installed.' + (PHONE ? '' : ` To keep it in your ${BAR}: ${KEEPIT[0].toLowerCase() + KEEPIT.slice(1)}`); $('installed').hidden = false; installUI(); });
+$('installnow').onclick = async () => { const ask = installer; installer = null; try { await ask.prompt(); } catch { $('install').querySelector('details').open = true; } installUI(); };   // the browser allows one question per offer, and offers again after a no
+$('copylink').onclick = async () => { const b = $('copylink'); try { await navigator.clipboard.writeText('https://' + $('address').textContent + '/'); b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy link', 2000); } catch { getSelection().selectAllChildren($('address')); } };
 async function start(){
+  installUI();
   $('start').hidden = false; $('openreal').hidden = !canSave; $('opencopy').hidden = canSave; $('openlast').hidden = true; $('version').textContent = 'Version ' + VERSION; note();
   if (!canSave) return;
   const last = await memo('readonly', s => s.get('last')).catch(() => null); if (!last) return;
@@ -1372,6 +1404,7 @@ try { if (localStorage.th) { $('size').value = localStorage.th; $('grid').style.
     const d = await fetch('/api/ping').then(r => r.ok ? r.json() : null).catch(() => null);
     if (d?.app === 'micro-photo-editor') { if (d.can) Helper.can = Object.fromEntries(d.can.map(k => [k, true])); return open_().catch(offline); }
   }
+  if (/^https?:$/.test(location.protocol)) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'manifest.webmanifest'; document.head.append(l); }
   store = new FolderStore(new MemoryDisk('', [])); start();
 })();
 </script>

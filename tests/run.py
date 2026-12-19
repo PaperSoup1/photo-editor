@@ -89,6 +89,8 @@ class Page(server.Handler):
         if u.path == "/":
             html = (HERE.parent / "index.html").read_text().replace("</body>", "<script>" + (HERE / "page.js").read_text() + "</script></body>")
             return self.reply(200, html.encode(), "text/html; charset=utf-8")
+        if not self.helper and u.path in ("/manifest.webmanifest", *(f"/icons/{f.name}" for f in (HERE.parent / "icons").glob("*.png"))):
+            return self.reply(200, (HERE.parent / u.path[1:]).read_bytes(), "image/png" if u.path.endswith("png") else "application/manifest+json")
         if u.path == "/test/disk":
             f = self.lib.root / q["path"]
             return self.reply(200, f.read_bytes(), "image/jpeg") if f.exists() else self.reply(404)

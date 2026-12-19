@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 (2026-12-19)
+
+- The first screen of the website has a button that installs it as an app in Chrome, and the steps for doing it by hand.
+- It has an icon.
+
 ## 1.0.2 (2026-12-19)
 
 - Opens from a link: https://papersoup1.github.io/photo-editor/

@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlparse
 from PIL import Image, ImageOps
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.0.2"
+VERSION = "1.1.0"
 MAIN, ALL, KEEPSAFE, OUT = "Final Picks", "All photos", "Editor Originals", "Not Keeping"
 CACHE = Path.home() / "Library/Caches/micro-photo-editor"
 RATINGS = {"keep", "maybe", "no", None}
