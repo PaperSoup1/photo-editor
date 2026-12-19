@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlparse
 from PIL import Image, ImageOps
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 MAIN, ALL, KEEPSAFE, OUT = "Final Picks", "All photos", "Editor Originals", "Not Keeping"
 CACHE = Path.home() / "Library/Caches/micro-photo-editor"
 RATINGS = {"keep", "maybe", "no", None}
@@ -447,6 +447,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, dict(ok=True))
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):      # a closed browser tab is no reason to print an error
+            super().handle_error(request, client_address)
+
+
 def build_tools():
     """The Mac tools are compiled on first use. Returns what this computer can do beyond the plain editor."""
     have = {}
@@ -454,7 +460,7 @@ def build_tools():
         tool, code = HERE / name, HERE / f"{name}.swift"
         if sys.platform == "darwin" and code.exists() and shutil.which("swiftc") and (not tool.exists() or tool.stat().st_mtime < code.stat().st_mtime):
             print(f"  Getting {name} ready (first time only)...", flush=True)
-            tmp = HERE / f".{name}.new"
+            tmp = HERE / f".{name}.{os.getpid()}.new"
             r = subprocess.run(["swiftc", "-O", "-o", str(tmp), str(code)], capture_output=True, text=True)
             if r.returncode == 0:
                 os.replace(tmp, tool)
@@ -511,11 +517,12 @@ def main():
     lib = Library(root)
     if not lib.sets:
         sys.exit(f"There are no JPG photos in {root}")
+    can = build_tools()      # before taking a port: from then on it has to answer, or a second start would think nobody's there
     srv = None
     for port in range(a.port, a.port + 10):      # each open folder gets its own; the same folder is never opened twice
         url = f"http://localhost:{port}/"
         try:
-            srv = srv or ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            srv = srv or Server(("127.0.0.1", port), Handler)
         except OSError as e:
             if e.errno != errno.EADDRINUSE:
                 raise
@@ -532,7 +539,7 @@ def main():
     if not srv:
         sys.exit("Too many photo editors are open. Close some of their Terminal windows first.")
     url = f"http://localhost:{srv.server_port}/"
-    Handler.lib, Handler.port, Handler.can = lib, srv.server_port, build_tools()
+    Handler.lib, Handler.port, Handler.can = lib, srv.server_port, can
     warm(lib)
     print(f"\n  Photo editor is running: {url}\n  Photos: {root}\n\n  Leave this window open while you edit. Close it when you're done.\n", flush=True)
     if not a.no_open:

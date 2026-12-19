@@ -481,7 +481,7 @@ class Painter {
    - FolderStore in memory:        everywhere else. Nothing on disk changes; finished photos come as a download.
    FolderStore keeps the same files as server.py ("Editor Originals", "Not Keeping", editor-state.json),
    so a folder can be opened either way. */
-const VERSION = '1.0.0', MAIN = 'Final Picks', ALL = 'All photos', KEEPSAFE = 'Editor Originals', OUT = 'Not Keeping', STATE = KEEPSAFE + '/editor-state.json';
+const VERSION = '1.0.1', MAIN = 'Final Picks', ALL = 'All photos', KEEPSAFE = 'Editor Originals', OUT = 'Not Keeping', STATE = KEEPSAFE + '/editor-state.json';
 const isJpg = n => /\.jpe?g$/i.test(n) && !n.startsWith('.');
 const Helper = {
   kind:'helper', can:{eyes:true, subject:true, rescue:true},

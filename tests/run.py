@@ -237,6 +237,14 @@ def opening(tmp):
         check("opening", "a folder opens", f"localhost:{base}/" in one, one)
         check("opening", "opening it again shows the one that's running", "already open" in two and again.wait(10) == 0, two)
         check("opening", "another folder opens beside it", f"localhost:{base + 1}/" in three and server.running(f"http://localhost:{base + 1}/").get("root") == str(b), three)
+        c = event(tmp / "open" / "C")
+        both = [subprocess.Popen([sys.executable, "-u", str(HERE.parent / "server.py"), str(c), "--port", str(base + 20), "--no-open"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(2)]
+        procs.extend(both)
+        until = time.time() + 30
+        while time.time() < until and all(p.poll() is None for p in both):
+            time.sleep(.05)
+        left = [p for p in both if p.poll() is None]
+        check("opening", "two starts at the same moment leave one running", len(left) == 1 and server.running(f"http://localhost:{base + 20}/").get("root") == str(c) and not server.running(f"http://localhost:{base + 21}/"), [p.poll() for p in both])
         none = subprocess.run([sys.executable, str(HERE.parent / "server.py"), str(HERE), "--no-open"], capture_output=True, text=True, timeout=30)
         check("opening", "a folder without photos says so", none.returncode == 1 and "no JPG photos" in none.stderr, none.stderr)
     finally:

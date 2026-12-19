@@ -1,6 +1,6 @@
 # Photo Editor
 
-**Version 1.0.0** · [What's new](CHANGELOG.md)
+**Version 1.0.1** · [What's new](CHANGELOG.md)
 
 Look through a folder of photos, keep the good ones, and fix the small stuff: crop, straighten, color, red eye. It's one
 HTML file with nothing to install. Your photos never leave your computer.

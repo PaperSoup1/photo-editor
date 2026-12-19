@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 (2026-12-19)
+
+- Double-clicking the launcher twice in a row can't open the same folder twice anymore.
+- Closing a browser tab no longer prints an error in the Terminal window.
+
 ## 1.0.0 (2026-12-19)
 
 First numbered version.
